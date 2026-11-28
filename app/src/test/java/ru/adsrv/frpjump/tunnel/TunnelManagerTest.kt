@@ -1,6 +1,7 @@
 package ru.adsrv.frpjump.tunnel
 
 import ru.adsrv.frpjump.connections.Connection
+import ru.adsrv.frpjump.direct.DirectKeptStore
 import ru.adsrv.frpjump.connections.ConnectionRow
 import ru.adsrv.frpjump.errors.DevicePortNotOpen
 import ru.adsrv.frpjump.errors.DomainError
@@ -52,8 +53,10 @@ class TunnelManagerTest {
         @Volatile var last: FrpcLaunch? = null
         val launches = java.util.Collections.synchronizedList(mutableListOf<FrpcLaunch>())
         @Volatile var expiries = 0
+        @Volatile var failApply = false
 
         override fun apply(launch: FrpcLaunch, ports: Set<Int>) {
+            if (failApply) throw IllegalStateException("reload failed")
             running = true
             applies++
             heldPorts = ports
@@ -154,6 +157,7 @@ class TunnelManagerTest {
     private val ports = MemoryStorage()
     private var serviceStarts = 0
     @Volatile private var mode = DirectMode.ON
+    private var modeFor: (String) -> DirectMode = { mode }
     private val record = RestoreRecord(MemoryStorage()).apply { load() }
     private val manager = TunnelManager(
         profile = "p1",
@@ -163,7 +167,7 @@ class TunnelManagerTest {
         localPorts = LocalPortStore(ports),
         runner = frpc,
         startService = { serviceStarts++; true },
-        directMode = { mode },
+        directMode = { modeFor(it) },
         recordTunnels = { record.set("p1", it) },
         pins = { pins },
         pinnedRetryMs = 200,
@@ -572,6 +576,60 @@ class TunnelManagerTest {
         mode = DirectMode.OFF
         manager.sync()
         assertEquals(false, frpc.last!!.visitors.single().direct)
+    }
+
+    @Test
+    fun `expired choice preserves active grant through polls and unrelated retry until reconnect`() = runBlocking {
+        var now = 1_000L
+        val kept = DirectKeptStore(MemoryStorage()) { now }
+        kept.keep("p1", "wb", "mobile")
+        modeFor = { if (kept.isKept("p1", it, "mobile")) DirectMode.KEPT else DirectMode.ON }
+        val other = ConsumedGrant("g2", "secret", "svc", "tcp", "other", 80)
+        api.consumed = listOf(grant, other)
+        manager.sync()
+        assertFalse(frpc.last!!.visitors.first { it.grantId == "g1" }.direct)
+        now += 86_400_000L
+        manager.sync()
+        assertFalse(frpc.last!!.visitors.first { it.grantId == "g1" }.direct)
+        val sibling = ConsumedGrant("g3", "secret", "svc", "tcp", "wb", 81)
+        api.consumed = listOf(grant, other, sibling)
+        manager.sync()
+        assertFalse(frpc.last!!.visitors.first { it.grantId == "g1" }.direct)
+        assertTrue(frpc.last!!.visitors.first { it.grantId == "g3" }.direct)
+        assertTrue(manager.retryDirect("other"))
+        assertFalse(frpc.last!!.visitors.first { it.grantId == "g1" }.direct)
+        api.failure = IllegalStateException("offline")
+        manager.disconnect("wb", 80)
+        api.failure = null
+        manager.sync()
+        assertFalse(frpc.last!!.visitors.first { it.grantId == "g1" }.direct)
+        manager.disconnect("wb", 80)
+        api.consumed = listOf(grant, other)
+        manager.connect("wb", 80, PortKind.WEB)
+        assertTrue(frpc.last!!.visitors.first { it.grantId == "g1" }.direct)
+    }
+
+    @Test
+    fun `expired active choice is refreshed by retry and explicit reapply`() = runBlocking {
+        var now = 1_000L
+        val kept = DirectKeptStore(MemoryStorage()) { now }
+        kept.keep("p1", "wb", "mobile")
+        modeFor = { if (kept.isKept("p1", it, "mobile")) DirectMode.KEPT else DirectMode.ON }
+        manager.sync()
+        now += 86_400_000L
+        manager.sync()
+        frpc.failApply = true
+        assertTrue(manager.retryDirect("wb"))
+        assertFalse(frpc.last!!.visitors.single().direct)
+        frpc.failApply = false
+        manager.sync()
+        assertTrue(frpc.last!!.visitors.single().direct)
+        kept.keep("p1", "wb", "mobile")
+        manager.reapply("wb")
+        assertFalse(frpc.last!!.visitors.single().direct)
+        now += 86_400_000L
+        manager.reapply()
+        assertTrue(frpc.last!!.visitors.single().direct)
     }
 
     @Test

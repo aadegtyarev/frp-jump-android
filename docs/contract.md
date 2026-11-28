@@ -375,8 +375,10 @@ Long press starts selection. Select all selects the current filtered list. Closi
   the card says "Through the server". Tapping the state offers "Retry
   direct" and "Keep through the server"; the second one stops trying direct
   for this device on the current network (the Wi-Fi network, recognised
-  without the location permission, or mobile data) until the owner retries
-  from the card.
+  without the location permission, or mobile data) for 24 hours. A new choice
+  renews it; an undated choice is expired. After expiry, open tunnels keep
+  their mode on ordinary polls; a new tunnel can try direct. Retry, setting
+  changes and network changes apply immediately, preserving relay connections.
 - A direct tunnel that drops mid-session falls back to the server the same
   way, shown on the card the same way.
 - No notifications about direct or the server; the "direct" channel older

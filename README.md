@@ -329,8 +329,11 @@ connection never waits for the outcome.
   cannot count for the new attempt.
 - "Keep through the server" switches the device's tunnels to a single
   stcp visitor on the current network (by reload, same as above): no more
-  direct attempts there until "Retry direct" from the card. The
-  choices are kept in `direct_kept.json` per profile, device and network.
+  direct attempts there for 24 hours. A fresh choice renews the deadline;
+  undated choices are expired. Ordinary polls keep open tunnels in their
+  mode after expiry, while new tunnels can try direct. Retry, setting and
+  network changes apply at once. Choices are kept in `direct_kept.json` per
+  profile, device and network.
   The network is recognised without the location permission the Wi-Fi
   name needs: mobile data is one network; any other is its kind plus a
   hash of its gateways (an IPv6 router's link-local address usually

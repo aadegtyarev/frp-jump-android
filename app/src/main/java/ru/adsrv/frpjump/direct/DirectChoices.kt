@@ -22,7 +22,7 @@ class DirectChoices(
      */
     override suspend fun keepThroughServer(profile: String, device: String): Boolean {
         if (!withContext(Dispatchers.IO) { kept.keep(profile, device, network.value) }) return false
-        profiles.runtime(profile)?.tunnels?.reapply()
+        profiles.runtime(profile)?.tunnels?.reapply(device)
         return true
     }
 
