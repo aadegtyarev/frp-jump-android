@@ -429,6 +429,8 @@ makes no request.
 
 ### Text chat
 
+On short screens, the chat header keeps Back, Tools and the history menu visible above the scrollable conversation and composer.
+
 The conversation is a quiet, left-aligned text dialogue on one background, not
 message bubbles or cards. Localized “You” and “Assistant” labels distinguish
 roles as well as the theme's accent for user text and normal ink for answers;

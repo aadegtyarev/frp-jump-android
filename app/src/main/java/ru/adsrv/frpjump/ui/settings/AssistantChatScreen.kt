@@ -180,8 +180,7 @@ internal fun AssistantChatContent(
         val density = LocalDensity.current
         // When a question appears in the compact (scrolling) layout, show it from its top: tool, target and command first.
         LaunchedEffect(state.confirmation?.id) { if (compact && state.confirmation != null) cardInView.bringIntoView() }
-        Column(Modifier.fillMaxSize().then(if (compact) Modifier.verticalScroll(rememberScrollState()) else Modifier).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onBack, modifier = Modifier.testTag("chat_back")) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back))
@@ -210,161 +209,164 @@ internal fun AssistantChatContent(
                     }
                 }
             }
-            if (state.loading || state.restoring || state.sending) LinearProgressIndicator(Modifier.fillMaxWidth())
-            // Plain-text notices above and below the history are capped (and scroll) so that a long one at large font cannot squeeze the
-            // history away; buttons (setup, retry) stay outside the cap and always visible.
-            if (setup != null) {
-                Text(stringResource(setup))
-                TextButton(onClick = onSetup, modifier = Modifier.testTag("chat_setup")) {
-                    Text(stringResource(if (!enabled) R.string.chat_assistant_settings else R.string.assistant_provider_title))
+            Column(Modifier.weight(1f).fillMaxWidth().then(if (compact) Modifier.verticalScroll(rememberScrollState()) else Modifier).testTag("chat_body"),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (state.loading || state.restoring || state.sending) LinearProgressIndicator(Modifier.fillMaxWidth())
+                // Plain-text notices above and below the history are capped (and scroll) so that a long one at large font cannot squeeze the
+                // history away; buttons (setup, retry) stay outside the cap and always visible.
+                if (setup != null) {
+                    Text(stringResource(setup))
+                    TextButton(onClick = onSetup, modifier = Modifier.testTag("chat_setup")) {
+                        Text(stringResource(if (!enabled) R.string.chat_assistant_settings else R.string.assistant_provider_title))
+                    }
                 }
-            }
-            state.historyProblem?.let { problem ->
-                Text(stringResource(when (problem) {
-                    ChatHistoryProblem.READ -> R.string.chat_history_read_failed
-                    ChatHistoryProblem.WRITE -> R.string.chat_history_write_failed
-                    ChatHistoryProblem.CLEAR -> R.string.chat_history_clear_failed
-                }), color = AppTheme.colors.error)
-                TextButton(onClick = conversation::retryHistory, enabled = state.retryEnabled) { Text(stringResource(R.string.chat_history_retry)) }
-            }
-            if (state.compaction != null || state.contextChanged || state.omitted) CappedNotices(noticeMax, "chat_notices_above") {
-                state.compaction?.let { Text(stringResource(when (it) {
-                    Compaction.TOOL_OUTPUT -> R.string.chat_compacted_tools
-                    Compaction.MODEL -> R.string.chat_compacted_model
-                    Compaction.NO_MODEL -> R.string.chat_compacted_digest
-                }), color = AppTheme.colors.muted, modifier = Modifier.testTag("chat_compacted")) }
-                if (state.contextChanged) Text(stringResource(R.string.chat_context_changed), color = AppTheme.colors.muted)
-                if (state.omitted) Text(stringResource(R.string.chat_omitted), color = AppTheme.colors.muted)
-            }
-            // While a question is open the message field (disabled during a run anyway) is hidden; Stop stays at the bottom.
-            val asking = state.asking
-            val history: @Composable (Modifier) -> Unit = { modifier -> ChatFeedScale { LazyColumn(modifier.fillMaxWidth().testTag("chat_history"), state = historyScroll, verticalArrangement = Arrangement.spacedBy(TURN_GAP)) {
-                itemsIndexed(state.turns) { index, turn ->
-                    Column(verticalArrangement = Arrangement.spacedBy(PART_GAP)) {
-                        // Events of waits are muted lines of their own; a turn they started has no message of the owner's.
-                        ChatEventLines(turn.events)
-                        if (!turn.eventOnly) { ChatUserMessage(turn.user); ChatAttachmentSummary(turn.attachments) }
-                        // The role is not drawn (Р61); the marker keeps it for TalkBack.
-                        Box {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                if (turn.unanswered) Text(stringResource(R.string.chat_unanswered), color = AppTheme.colors.muted, modifier = Modifier.testTag("chat_unanswered"))
-                                else if (turn.interrupted) Text(stringResource(R.string.chat_interrupted), color = AppTheme.colors.muted)
-                                ChatWorkSteps(remember(turn.receipts) { workSteps(turn.receipts) }, collapsed = true, identity = turn)
-                                val answer = remember(turn.answer, turn.receipts, turn.attachments) { referenceAnswer(turn.answer, turn.receipts, turn.attachments) }
-                                SelectionContainer { AssistantAnswerMarkdown(answer.text) }
-                                answer.references.forEach { reference ->
-                                    val tunnel = reference.tunnel
-                                    TextButton(onClick = {
-                                        if (tunnel == null) onTerminalReference(reference.token) else onTunnelReference(tunnel)
-                                    }) {
-                                        Text(stringResource(if (tunnel == null) R.string.chat_open_terminal else R.string.chat_open_tunnel, reference.label))
+                state.historyProblem?.let { problem ->
+                    Text(stringResource(when (problem) {
+                        ChatHistoryProblem.READ -> R.string.chat_history_read_failed
+                        ChatHistoryProblem.WRITE -> R.string.chat_history_write_failed
+                        ChatHistoryProblem.CLEAR -> R.string.chat_history_clear_failed
+                    }), color = AppTheme.colors.error)
+                    TextButton(onClick = conversation::retryHistory, enabled = state.retryEnabled) { Text(stringResource(R.string.chat_history_retry)) }
+                }
+                if (state.compaction != null || state.contextChanged || state.omitted) CappedNotices(noticeMax, "chat_notices_above") {
+                    state.compaction?.let { Text(stringResource(when (it) {
+                        Compaction.TOOL_OUTPUT -> R.string.chat_compacted_tools
+                        Compaction.MODEL -> R.string.chat_compacted_model
+                        Compaction.NO_MODEL -> R.string.chat_compacted_digest
+                    }), color = AppTheme.colors.muted, modifier = Modifier.testTag("chat_compacted")) }
+                    if (state.contextChanged) Text(stringResource(R.string.chat_context_changed), color = AppTheme.colors.muted)
+                    if (state.omitted) Text(stringResource(R.string.chat_omitted), color = AppTheme.colors.muted)
+                }
+                // While a question is open the message field (disabled during a run anyway) is hidden; Stop stays at the bottom.
+                val asking = state.asking
+                val history: @Composable (Modifier) -> Unit = { modifier -> ChatFeedScale { LazyColumn(modifier.fillMaxWidth().testTag("chat_history"), state = historyScroll, verticalArrangement = Arrangement.spacedBy(TURN_GAP)) {
+                    itemsIndexed(state.turns) { index, turn ->
+                        Column(verticalArrangement = Arrangement.spacedBy(PART_GAP)) {
+                            // Events of waits are muted lines of their own; a turn they started has no message of the owner's.
+                            ChatEventLines(turn.events)
+                            if (!turn.eventOnly) { ChatUserMessage(turn.user); ChatAttachmentSummary(turn.attachments) }
+                            // The role is not drawn (Р61); the marker keeps it for TalkBack.
+                            Box {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    if (turn.unanswered) Text(stringResource(R.string.chat_unanswered), color = AppTheme.colors.muted, modifier = Modifier.testTag("chat_unanswered"))
+                                    else if (turn.interrupted) Text(stringResource(R.string.chat_interrupted), color = AppTheme.colors.muted)
+                                    ChatWorkSteps(remember(turn.receipts) { workSteps(turn.receipts) }, collapsed = true, identity = turn)
+                                    val answer = remember(turn.answer, turn.receipts, turn.attachments) { referenceAnswer(turn.answer, turn.receipts, turn.attachments) }
+                                    SelectionContainer { AssistantAnswerMarkdown(answer.text) }
+                                    answer.references.forEach { reference ->
+                                        val tunnel = reference.tunnel
+                                        TextButton(onClick = {
+                                            if (tunnel == null) onTerminalReference(reference.token) else onTunnelReference(tunnel)
+                                        }) {
+                                            Text(stringResource(if (tunnel == null) R.string.chat_open_terminal else R.string.chat_open_tunnel, reference.label))
+                                        }
+                                    }
+                                    ChatSources(turn.sources)
+                                    // Only under the latest reply; see requestedTools for when it shows.
+                                    if (onTurnOn != null && index == state.turns.lastIndex) requestedTools(state, enabled, tools).forEach { id ->
+                                        val title = stringResource(id.title())
+                                        val message = stringResource(R.string.chat_request_turned_on_message, title)
+                                        ChatToolRequest(id, turn.readWeb, failed = id.wire in toolsFailed, onTurnOn = { onTurnOn(id, message) }, onDecline = { conversation.declineTool(id) })
                                     }
                                 }
-                                ChatSources(turn.sources)
-                                // Only under the latest reply; see requestedTools for when it shows.
-                                if (onTurnOn != null && index == state.turns.lastIndex) requestedTools(state, enabled, tools).forEach { id ->
-                                    val title = stringResource(id.title())
-                                    val message = stringResource(R.string.chat_request_turned_on_message, title)
-                                    ChatToolRequest(id, turn.readWeb, failed = id.wire in toolsFailed, onTurnOn = { onTurnOn(id, message) }, onDecline = { conversation.declineTool(id) })
-                                }
+                                RoleMarker(stringResource(R.string.chat_assistant_says))
                             }
-                            RoleMarker(stringResource(R.string.chat_assistant_says))
                         }
                     }
-                }
-                state.pendingText?.let { text -> item {
-                    Column(verticalArrangement = Arrangement.spacedBy(PART_GAP)) {
-                        ChatEventLines(state.pendingEvents)
-                        if (!state.pendingEventOnly) { ChatUserMessage(text); ChatAttachmentSummary(state.pendingAttachments) }
-                        ChatWorkSteps(remember(state.receipts) { workSteps(state.receipts) }, collapsed = false)
-                        val waiting = state.confirmation != null
-                        val progress = (state.toolProgress as? ChatToolProgress.Tool)?.id?.workProgress()
-                        ChatRunStatus(if (state.stopping) R.string.chat_stopping else if (waiting) R.string.confirm_waiting else progress ?: R.string.chat_waiting, spinning = !waiting)
+                    state.pendingText?.let { text -> item {
+                        Column(verticalArrangement = Arrangement.spacedBy(PART_GAP)) {
+                            ChatEventLines(state.pendingEvents)
+                            if (!state.pendingEventOnly) { ChatUserMessage(text); ChatAttachmentSummary(state.pendingAttachments) }
+                            ChatWorkSteps(remember(state.receipts) { workSteps(state.receipts) }, collapsed = false)
+                            val waiting = state.confirmation != null
+                            val progress = (state.toolProgress as? ChatToolProgress.Tool)?.id?.workProgress()
+                            ChatRunStatus(if (state.stopping) R.string.chat_stopping else if (waiting) R.string.confirm_waiting else progress ?: R.string.chat_waiting, spinning = !waiting)
+                            ChatSources(state.currentSources)
+                        }
+                    } }
+                    // The waits that run, and the line that says event replies stopped at the owner's limit.
+                    if (state.waits.isNotEmpty() || state.eventCap != null) item {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            state.eventCap?.let { ChatEventCap(it) }
+                            ChatWaitLines(state.waits, onCancel = conversation::cancelWait)
+                        }
+                    }
+                    if (state.pendingText == null && state.currentSources.isNotEmpty()) item {
                         ChatSources(state.currentSources)
                     }
-                } }
-                // The waits that run, and the line that says event replies stopped at the owner's limit.
-                if (state.waits.isNotEmpty() || state.eventCap != null) item {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        state.eventCap?.let { ChatEventCap(it) }
-                        ChatWaitLines(state.waits, onCancel = conversation::cancelWait)
-                    }
-                }
-                if (state.pendingText == null && state.currentSources.isNotEmpty()) item {
-                    ChatSources(state.currentSources)
-                }
-            } } }
-            // The question sits under the history, outside the list. It and Stop are measured first and the history takes what is left
-            // (weight), shrinking to nothing only when the question needs the room. A fresh question gets a fresh card (key), so its scroll
-            // state starts at the top.
-            val question: @Composable () -> Unit = {
-                asks.forEach { ask -> key("ask${ask.id}") { OwnerAskCard(ask, onOpen = { onOpenAsk?.invoke(ask) }, onDismiss = { onDismissAsk?.invoke(ask) }) } }
-                state.confirmation?.let { pending ->
-                    if (!state.stopping) key(pending.id) {
-                        Box(Modifier.bringIntoViewRequester(cardInView)) {
-                            ChatConfirmationCard(pending, onAnswer = { conversation.answer(pending.id, it) }, wide = compact)
+                } } }
+                // The question sits under the history, outside the list. It and Stop are measured first and the history takes what is left
+                // (weight), shrinking to nothing only when the question needs the room. A fresh question gets a fresh card (key), so its scroll
+                // state starts at the top.
+                val question: @Composable () -> Unit = {
+                    asks.forEach { ask -> key("ask${ask.id}") { OwnerAskCard(ask, onOpen = { onOpenAsk?.invoke(ask) }, onDismiss = { onDismissAsk?.invoke(ask) }) } }
+                    state.confirmation?.let { pending ->
+                        if (!state.stopping) key(pending.id) {
+                            Box(Modifier.bringIntoViewRequester(cardInView)) {
+                                ChatConfirmationCard(pending, onAnswer = { conversation.answer(pending.id, it) }, wide = compact)
+                            }
                         }
                     }
                 }
-            }
-            if (compact) { history(Modifier.height(160.dp)); question() }
-            else Box(Modifier.weight(1f).fillMaxWidth()) { Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) { history(Modifier.weight(1f)); question() } }
-            if (state.confirmationNotSaved || state.problem != null) CappedNotices(noticeMax, "chat_notices_below") {
-                // Stays until the next Send, not only while the run is shown: the owner must learn that "Always" was not saved.
-                if (state.confirmationNotSaved) Text(stringResource(R.string.confirm_not_saved), color = AppTheme.colors.error, modifier = Modifier.testTag("chat_confirm_not_saved"))
-                state.problem?.let { problem -> Text(stringResource(when (problem) {
-                    ChatProblem.SETUP -> R.string.chat_setup
-                    ChatProblem.READ -> R.string.assistant_provider_read_failed
-                    ChatProblem.KEY -> R.string.chat_key
-                    ChatProblem.TIMEOUT -> R.string.chat_timeout
-                    ChatProblem.CONTEXT_FULL -> R.string.chat_context_full
-                    ChatProblem.INVALID_REPLY -> R.string.chat_invalid_reply
-                    ChatProblem.PROVIDER -> R.string.chat_provider_failed
-                    ChatProblem.TOO_LONG -> R.string.chat_too_long
-                    ChatProblem.SUMMARY -> R.string.chat_summary_failed
-                    ChatProblem.HISTORY_FULL -> R.string.chat_history_full
-                }), color = AppTheme.colors.error, modifier = Modifier.testTag("chat_error")) }
-            }
-            if (setup == null && state.problem in setOf(ChatProblem.SETUP, ChatProblem.READ, ChatProblem.KEY, ChatProblem.CONTEXT_FULL, ChatProblem.SUMMARY)) {
-                TextButton(onClick = onSetup) { Text(stringResource(R.string.assistant_provider_title)) }
-            }
-            var contextOpen by remember { mutableStateOf(false) }
-            LaunchedEffect(attachments.isEmpty()) { if (attachments.isEmpty()) contextOpen = false }
-            if (attachments.isEmpty()) Spacer(Modifier.fillMaxWidth().height(48.dp).testTag("chat_attachment_slot_empty"))
-            else {
-                Row(Modifier.fillMaxWidth().height(48.dp).background(AppTheme.colors.card, RoundedCornerShape(12.dp)).testTag("chat_attachments"), verticalAlignment = Alignment.CenterVertically) {
-                    val item = attachments.singleOrNull()
-                    val title = if (item == null) pluralStringResource(R.plurals.chat_context_count, attachments.size, attachments.size) else attachmentLabel(item)
-                    Text(title, modifier = Modifier.weight(1f).fillMaxHeight().clickable { contextOpen = true }.wrapContentHeight(Alignment.CenterVertically).padding(start = 12.dp).testTag("chat_attachment_details"),
-                        color = AppTheme.colors.accent, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
-                    if (item != null) IconButton(onClick = { onRemoveAttachment(item) }, modifier = Modifier.testTag("chat_attachment_remove_0")) {
-                        Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.chat_attachment_remove), tint = AppTheme.colors.accent)
-                    }
+                if (compact) { history(Modifier.height(160.dp)); question() }
+                else Box(Modifier.weight(1f).fillMaxWidth()) { Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) { history(Modifier.weight(1f)); question() } }
+                if (state.confirmationNotSaved || state.problem != null) CappedNotices(noticeMax, "chat_notices_below") {
+                    // Stays until the next Send, not only while the run is shown: the owner must learn that "Always" was not saved.
+                    if (state.confirmationNotSaved) Text(stringResource(R.string.confirm_not_saved), color = AppTheme.colors.error, modifier = Modifier.testTag("chat_confirm_not_saved"))
+                    state.problem?.let { problem -> Text(stringResource(when (problem) {
+                        ChatProblem.SETUP -> R.string.chat_setup
+                        ChatProblem.READ -> R.string.assistant_provider_read_failed
+                        ChatProblem.KEY -> R.string.chat_key
+                        ChatProblem.TIMEOUT -> R.string.chat_timeout
+                        ChatProblem.CONTEXT_FULL -> R.string.chat_context_full
+                        ChatProblem.INVALID_REPLY -> R.string.chat_invalid_reply
+                        ChatProblem.PROVIDER -> R.string.chat_provider_failed
+                        ChatProblem.TOO_LONG -> R.string.chat_too_long
+                        ChatProblem.SUMMARY -> R.string.chat_summary_failed
+                        ChatProblem.HISTORY_FULL -> R.string.chat_history_full
+                    }), color = AppTheme.colors.error, modifier = Modifier.testTag("chat_error")) }
                 }
-            }
-            if (contextOpen && attachments.isNotEmpty()) ru.adsrv.frpjump.ui.AppSheet(title = stringResource(R.string.chat_context_title), onDismiss = { contextOpen = false }) {
-                attachments.forEachIndexed { index, attachment ->
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-                        Column(Modifier.weight(1f)) {
-                            Text(attachmentLabel(attachment), style = MaterialTheme.typography.titleSmall)
-                            if (attachment.quote.isNotEmpty()) SelectionContainer { Text(attachment.quote, style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("chat_attachment_quote_$index")) }
-                        }
-                        IconButton(onClick = { onRemoveAttachment(attachment) }, modifier = Modifier.testTag("chat_attachment_sheet_remove_$index")) {
-                            Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.chat_attachment_remove))
+                if (setup == null && state.problem in setOf(ChatProblem.SETUP, ChatProblem.READ, ChatProblem.KEY, ChatProblem.CONTEXT_FULL, ChatProblem.SUMMARY)) {
+                    TextButton(onClick = onSetup) { Text(stringResource(R.string.assistant_provider_title)) }
+                }
+                var contextOpen by remember { mutableStateOf(false) }
+                LaunchedEffect(attachments.isEmpty()) { if (attachments.isEmpty()) contextOpen = false }
+                if (attachments.isEmpty()) Spacer(Modifier.fillMaxWidth().height(48.dp).testTag("chat_attachment_slot_empty"))
+                else {
+                    Row(Modifier.fillMaxWidth().height(48.dp).background(AppTheme.colors.card, RoundedCornerShape(12.dp)).testTag("chat_attachments"), verticalAlignment = Alignment.CenterVertically) {
+                        val item = attachments.singleOrNull()
+                        val title = if (item == null) pluralStringResource(R.plurals.chat_context_count, attachments.size, attachments.size) else attachmentLabel(item)
+                        Text(title, modifier = Modifier.weight(1f).fillMaxHeight().clickable { contextOpen = true }.wrapContentHeight(Alignment.CenterVertically).padding(start = 12.dp).testTag("chat_attachment_details"),
+                            color = AppTheme.colors.accent, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                        if (item != null) IconButton(onClick = { onRemoveAttachment(item) }, modifier = Modifier.testTag("chat_attachment_remove_0")) {
+                            Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.chat_attachment_remove), tint = AppTheme.colors.accent)
                         }
                     }
                 }
+                if (contextOpen && attachments.isNotEmpty()) ru.adsrv.frpjump.ui.AppSheet(title = stringResource(R.string.chat_context_title), onDismiss = { contextOpen = false }) {
+                    attachments.forEachIndexed { index, attachment ->
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                            Column(Modifier.weight(1f)) {
+                                Text(attachmentLabel(attachment), style = MaterialTheme.typography.titleSmall)
+                                if (attachment.quote.isNotEmpty()) SelectionContainer { Text(attachment.quote, style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("chat_attachment_quote_$index")) }
+                            }
+                            IconButton(onClick = { onRemoveAttachment(attachment) }, modifier = Modifier.testTag("chat_attachment_sheet_remove_$index")) {
+                                Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.chat_attachment_remove))
+                            }
+                        }
+                    }
+                }
+                ChatComposer(if (sentShown) TextFieldValue("") else field, onValueChange = { value ->
+                    if (sentShown) return@ChatComposer
+                    if (value.text != field.text) conversation.edit(value.text)
+                    // The draft the conversation holds now: a refused edit (too long, a run) shows as it was.
+                    val live = conversation.state.value.draft
+                    field = if (value.text == live) value else TextFieldValue(live, TextRange(live.length))
+                }, state = state, asking = asking, canSend = state.sendEnabled(setup == null), enabled = enabled, onSend = { following = true; conversation.send() }, onStop = conversation::stop,
+                    // In the compact (short, scrolling-body) layout a tall field would reach beyond the visible part with the keyboard up and take
+                    // Send, which sits in the middle of it, out of view: two lines there, the rest scrolls inside the field.
+                    maxLines = if (compact) 2 else if (density.fontScale > 1.3f) 3 else 5)
             }
-            ChatComposer(if (sentShown) TextFieldValue("") else field, onValueChange = { value ->
-                if (sentShown) return@ChatComposer
-                if (value.text != field.text) conversation.edit(value.text)
-                // The draft the conversation holds now: a refused edit (too long, a run) shows as it was.
-                val live = conversation.state.value.draft
-                field = if (value.text == live) value else TextFieldValue(live, TextRange(live.length))
-            }, state = state, asking = asking, canSend = state.sendEnabled(setup == null), enabled = enabled, onSend = { following = true; conversation.send() }, onStop = conversation::stop,
-                // In the compact (short, whole-screen scrolling) layout a tall field would reach beyond the visible part with the keyboard up and take
-                // Send, which sits in the middle of it, out of view: two lines there, the rest scrolls inside the field.
-                maxLines = if (compact) 2 else if (density.fontScale > 1.3f) 3 else 5)
         }
     }
 }
@@ -375,7 +377,7 @@ internal fun AssistantChatContent(
  */
 @Composable
 private fun CappedNotices(max: Dp, tag: String, content: @Composable ColumnScope.() -> Unit) {
-    // No cap (the compact layout scrolls as a whole, and a scroller must not be nested in it): the notices just show in full.
+    // No cap (the compact body scrolls, and a scroller must not be nested in it): the notices just show in full.
     if (max == Dp.Infinity) { Column(Modifier.testTag(tag), content = content); return }
     val scroll = rememberScrollState()
     // One line of the text style the notices use, measured (a theme's line height can differ from the nominal one at large font).
