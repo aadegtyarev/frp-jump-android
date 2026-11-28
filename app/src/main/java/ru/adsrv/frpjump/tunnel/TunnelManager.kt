@@ -201,6 +201,7 @@ class TunnelManager(
 
     /** "Retry direct" count per grant id ([VisitorSpec.attempt]); only touched under [syncing]. */
     private val attempts = mutableMapOf<String, Int>()
+    private val refreshKept = mutableSetOf<String>()
 
     /** Moves to another local port per grant id since it last worked ([rebind]); cleared by the states' collector too. */
     private val rebinds = ConcurrentHashMap<String, Int>()
@@ -467,10 +468,11 @@ class TunnelManager(
      * whether a tunnel tries direct changed (the setting, "Keep through the
      * server", the network). frpc reloads only the tunnels that changed.
      */
-    suspend fun reapply() = syncing.withLock {
+    suspend fun reapply(device: String? = null) = syncing.withLock {
         val credentials = credentials() ?: return@withLock
         val desired = lastDesired ?: return@withLock
         if (session.removed.value) return@withLock
+        refreshKept += core.value.planned.filter { device == null || it.grant.exposerDeviceName == device }.map { it.grant.grantId }
         applyQuietly(credentials, desired)
     }
 
@@ -491,6 +493,7 @@ class TunnelManager(
         if (grants.isEmpty()) return@withLock false
         grants.filter { core.value.modes[it] == DirectMode.ON && runner.states.value[it]?.status != TunnelStatus.DIRECT }
             .forEach { attempts[it] = (attempts[it] ?: 0) + 1 }
+        refreshKept += grants
         applyQuietly(credentials, desired)
         true
     }
@@ -580,6 +583,7 @@ class TunnelManager(
             if (forget) recordTunnels(0)
         }
         lastDesired = null
+        refreshKept.clear()
         core.update { it.copy(planned = emptyList(), periods = emptyMap()) }
         stopService()
     }
@@ -697,6 +701,7 @@ class TunnelManager(
             recordTunnels(0)
         }
         lastDesired = null
+        refreshKept.clear()
         core.value = Core()
         stopService()
         wipeCredentials()
@@ -715,7 +720,13 @@ class TunnelManager(
             val plan = localPorts.update { ports ->
                 planTunnels(profile, desired.consumed, ports, LocalPortAllocator(portRange), runner.heldPorts - probe, pins(), reservations())
             }
-            val modes = plan.associate { it.grant.grantId to directMode(it.grant.exposerDeviceName) }
+            val previous = core.value
+            val modes = plan.associate {
+                val mode = directMode(it.grant.exposerDeviceName)
+                val kept = it.grant.grantId !in refreshKept && mode == DirectMode.ON && previous.modes[it.grant.grantId] == DirectMode.KEPT &&
+                    previous.planned.any { old -> old.grant.grantId == it.grant.grantId }
+                it.grant.grantId to if (kept) DirectMode.KEPT else mode
+            }
             // Direct again (kept or off until now): a new xtcp name, so lines its old
             // visitor of the same name logged late cannot be taken for this attempt's.
             val before = core.value.modes
@@ -736,6 +747,7 @@ class TunnelManager(
             recordTunnels(plan.size)
             plan to modes
         }
+        refreshKept.clear()
         core.update { it.copy(planned = planned, modes = modes, periods = renewPeriods(it.periods, planned)) }
         if (planned.isEmpty()) stopService() else if (!serviceUp) serviceUp = startService()
     }
