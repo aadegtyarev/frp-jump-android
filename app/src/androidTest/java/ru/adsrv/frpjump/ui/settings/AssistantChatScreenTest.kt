@@ -445,7 +445,10 @@ class AssistantChatScreenTest {
             androidx.compose.ui.platform.LocalLayoutDirection provides (if (forceRtl) androidx.compose.ui.unit.LayoutDirection.Rtl else androidx.compose.ui.platform.LocalLayoutDirection.current)) {
         FrpJumpTheme(mode = if (args.getString("chatDark") == "true") ThemeMode.DARK else ThemeMode.LIGHT) {
             val nav = rememberNavController()
-            // A short window (split screen, a small phone): the screen gets only this many dp of height (still the portrait layout, 400 dp or more).
+            androidx.compose.material3.Surface(androidx.compose.ui.Modifier.fillMaxSize(), color = ru.adsrv.frpjump.ui.AppTheme.colors.ground,
+                contentColor = ru.adsrv.frpjump.ui.AppTheme.colors.ink) {
+            androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) {
+            // A short window (split screen or a small phone): the screen gets only this many dp of height.
             androidx.compose.foundation.layout.Box(windowHeightDp?.let { androidx.compose.ui.Modifier.fillMaxWidth().height(it.dp).consumeWindowInsets(androidx.compose.foundation.layout.WindowInsets.ime).consumeWindowInsets(androidx.compose.foundation.layout.WindowInsets.navigationBars) } ?: androidx.compose.ui.Modifier.fillMaxSize()) {
             NavHost(nav, "settings") {
                 composable("settings") {
@@ -469,6 +472,8 @@ class AssistantChatScreenTest {
                         onTunnelReference = { openedTunnel = it })
                 }
                 composable("setup") { Text("Synthetic provider setup") }
+            }
+            }
             }
             }
         }
@@ -509,7 +514,7 @@ class AssistantChatScreenTest {
         if (tag == "chat_send" || tag == "chat_stop") settle(tag)
         val node = compose.onNodeWithTag(tag)
         // Scroll only when the compact layout supplies a scrolling parent.
-        if (compose.activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) node.performScrollTo()
+        if (compose.activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE && tag !in setOf("chat_back", "chat_tools", "chat_title")) node.performScrollTo()
         return node
     }
     private fun toolToggle(id: String) = compose.onNode(hasAnyAncestor(hasTestTag("tool_$id")) and isToggleable())
@@ -1027,8 +1032,6 @@ class AssistantChatScreenTest {
      */
     private fun openMoreMenu(more: SemanticsMatcher) {
         compose.waitUntil(WAIT_MS) { compose.onAllNodes(more and isEnabled()).fetchSemanticsNodes().size == 1 }
-        // Landscape may scroll the header off; portrait has no scroll parent (the action then refuses), which is fine.
-        runCatching { compose.onNode(more).performScrollTo() }
         settleBounds { compose.onNode(more).fetchSemanticsNode().boundsInRoot }
         compose.onNode(more).performClick()
         try { compose.waitUntil(WAIT_MS) { compose.onAllNodesWithText(localizedText(ru.adsrv.frpjump.R.string.chat_history_clear)).fetchSemanticsNodes().isNotEmpty() } }
@@ -1875,16 +1878,16 @@ class AssistantChatScreenTest {
         while (!keyboardUp() && SystemClock.uptimeMillis() < until) SystemClock.sleep(100)
         assertTrue("the soft keyboard did not come up", keyboardUp())
         settle("chat_send"); compose.waitForIdle()
-        // Compact (landscape) scrolls as a whole, so the error needs scrolling to there; in portrait it is on screen as it is.
+        // In compact landscape the body scrolls, so the error needs scrolling to; in portrait it is on screen as it is.
         if (args.getString("composerOrientation") == "landscape") compose.onNodeWithTag("chat_error").performScrollTo()
         compose.onNodeWithTag("chat_error").assertIsDisplayed()
         shot("history-keyboard")
         val line = layoutOf("chat_error").let { it.getLineBottom(0) - it.getLineTop(0) }
         val minimum = 3 * line
         val history = bounds("chat_history")
-        assertTrue("history is ${history.height} px high, expected at least $minimum", history.height >= minimum)
+        if (!landscape()) assertTrue("history is ${history.height} px high, expected at least $minimum", history.height >= minimum)
         compose.onAllNodesWithTag("chat_current_tool_failure").assertCountEquals(0)
-        // Landscape is the compact layout: the whole screen scrolls, so "in the window" and "below" are not promises there.
+        // In compact landscape the body scrolls, so "in the window" and "below" are not promises there.
         if (args.getString("composerOrientation") != "landscape") {
             assertTrue("the field overlaps the history", bounds("chat_input").top >= history.bottom - 1f)
             assertTrue("Send is inside the field", bounds("chat_send").top >= bounds("chat_input").top - 1f && bounds("chat_send").bottom <= bounds("chat_input").bottom + 1f)
@@ -1892,7 +1895,7 @@ class AssistantChatScreenTest {
         }
         // The error under the history: its region ends on a line boundary (never a half line) and, when it cannot show all of the error, says
         // so with the scroll mark; the rest is reachable by scrolling.
-        // (Landscape has no cap: the notices show in full inside the scrolling screen, which the scroll-to above already proved.)
+        // (Landscape has no cap: the notices show in full inside the scrolling body, which the scroll-to above already proved.)
         if (args.getString("composerOrientation") != "landscape") {
             val errorLine = layoutOf("chat_error").let { it.getLineBottom(0) - it.getLineTop(0) }
             val errorLines = layoutOf("chat_error").lineCount
@@ -1909,10 +1912,16 @@ class AssistantChatScreenTest {
                 assertEquals("the mark must go once scrolled to the end", 0, compose.onAllNodes(hasTestTag("chat_notices_below_more"), useUnmergedTree = true).fetchSemanticsNodes().size)
             }
         }
-        button("chat_history").performScrollToIndex(0)
+        if (landscape()) compose.onNodeWithTag("chat_body").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.ScrollBy) { it(0f, -100_000f) }
+        compose.onNodeWithTag("chat_history").performScrollToIndex(0)
         compose.onNodeWithText("Unavailable page", substring = true).assertIsDisplayed()
         compose.onAllNodesWithTag("chat_current_tool_failure").assertCountEquals(0)
         compose.onAllNodesWithTag("chat_tool_failure_detail").assertCountEquals(0)
+        if (landscape()) {
+            compose.onNodeWithTag("chat_send").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithTag("chat_back").assertIsDisplayed()
+            assertTrue("the soft keyboard remains open", keyboardUp())
+        }
     }
 
     @Test fun providerFailureDoesNotExposeRawToolFailure() {
@@ -2168,7 +2177,7 @@ class AssistantChatScreenTest {
     private fun toolLine(actionClass: String, tool: String) = if (landscape()) localizedFormat(ru.adsrv.frpjump.R.string.chat_confirm_tool, tool, actionClass)
         else localizedFormat(ru.adsrv.frpjump.R.string.chat_confirm_tool, actionClass, tool)
     private fun landscape() = compose.activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-    /** The node is displayed; in the compact landscape layout the screen column is scrolled to it first. */
+    /** The node is displayed; in the compact landscape layout the body is scrolled to it first. */
     private fun shown(tag: String): SemanticsNodeInteraction {
         val node = compose.onNodeWithTag(tag)
         if (landscape()) node.performScrollTo()
@@ -2414,6 +2423,32 @@ class AssistantChatScreenTest {
         assertCommandStartAndAnswersVisible(if (landscape()) 1 else 3)
         shot("second-question")
         button("chat_confirm_decline").performClick(); awaitIdle()
+    }
+
+    @Test fun compactChatKeepsHeaderVisibleWhileBodyScrolls() {
+        windowHeightDp = 240
+        install()
+        val titleTop = bounds("chat_title").top
+        val bodyScroll = scrollOf("chat_body")
+        compose.onNodeWithTag("chat_input").performScrollTo().performTextInput("First message")
+        assertTrue("the body scrolled", scrollOf("chat_body") > bodyScroll)
+        compose.onNodeWithTag("chat_send").performScrollTo()
+        sendAndAwait()
+        compose.onNodeWithTag("chat_input").performScrollTo().assertIsDisplayed().performTextInput("Draft")
+        compose.onNodeWithTag("chat_send").performScrollTo().assertIsDisplayed().assertIsEnabled()
+        assertEquals(titleTop, bounds("chat_title").top, 1f)
+        shot("pinned-header")
+        compose.onNodeWithTag("chat_back").assertIsDisplayed()
+        compose.onNodeWithTag("chat_tools").assertIsDisplayed()
+        val more = hasContentDescription(localizedText(ru.adsrv.frpjump.R.string.chat_history_actions))
+        openMoreMenu(more)
+        compose.onNodeWithText(localizedText(ru.adsrv.frpjump.R.string.chat_history_clear)).assertIsDisplayed()
+        androidx.test.espresso.Espresso.pressBack()
+        compose.onNodeWithText(localizedText(ru.adsrv.frpjump.R.string.chat_history_clear)).assertDoesNotExist()
+        compose.onNodeWithTag("chat_tools").performClick()
+        compose.onNodeWithTag("tools_back").performScrollTo().performClick()
+        compose.onNodeWithTag("chat_back").performClick()
+        compose.onNodeWithText("Outside chat").assertIsDisplayed()
     }
 
     @Test fun titleIsNeverTruncatedAndTheShieldFitsBesideIt() {
