@@ -131,11 +131,34 @@ an explicit action. Distinguish this from failure before credential storage.
 On upgrade from the single-profile app, its enrollment becomes the first
 profile without re-enrollment.
 
+#### Wiren Board Cloud profiles
+
+For a public WB Cloud account, select WB Cloud when adding a profile. Sign in
+with email and password, then enter a second factor when requested. Password
+and code stay in transient form state. Access and refresh tokens use the
+existing Android Keystore-backed secret box with the profile's own key.
+Token renewal is serialized per profile and saves the new token pair before
+it is used. Reauthentication preserves the saved account identity. Cancel before
+local activation or a failed activation leaves the current profile selected.
+
+Devices starts with the available organizations. Opening an organization
+loads its controller list in pages. Back returns to the organization list.
+Search covers names and serial numbers in the selected organization, and
+the online filter uses only that organization's controllers. A controller
+keeps its app identity across display changes. Show a count on an organization
+when the provider has already supplied it. Distinguish offline or stale catalog
+data from expired credentials. Losing access removes the affected catalog
+records from the shared projection.
+
+Cloud profiles supply inventory to the shared profile information operation.
+They do not create FRP tunnels or local port reservations.
+
 ### 2. Switching profiles
 
-- The device list shows one profile at a time. The header offers the profile switcher, search, an online count and toggle, and Settings. The online count and filter use the current profile's last known device state; stale information remains identified as such. Tunnel management is on Tunnels.
-- The visible profile polls every 2 s while the app is open. Other profiles
-  poll only while they have tunnels up, at the background interval.
+- Devices shows one profile at a time. The FRP header offers the profile switcher, search, an online count and toggle, and Settings. The online count and filter use the profile's last known device state. Stale information remains identified. Tunnel management is on Tunnels.
+- The visible FRP profile polls every 2 s while the app is open. Other FRP profiles
+  poll only while they have tunnels up, at the background interval. WB Cloud
+  loads its organization and controller lists on entry or refresh.
 - "Tunnels" and the notification show tunnels of all profiles, each
   marked with its profile colour.
 - Loading prepares every runtime before publishing the batch. Polling,

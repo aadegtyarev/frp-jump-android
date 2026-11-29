@@ -18,6 +18,7 @@ data class Profile(
     @SerialName("key_alias") val keyAlias: String,
     /** Saved credentials whose runtime has not committed yet; manual activation, including after restart. */
     @SerialName("activation_pending") val activationPending: Boolean = false,
+    val provider: String = "frp",
 )
 
 /** `profiles.json`: the profiles in the owner's order and which one the app shows. */

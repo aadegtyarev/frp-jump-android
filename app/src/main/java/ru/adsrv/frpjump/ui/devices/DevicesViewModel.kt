@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -21,7 +22,7 @@ import ru.adsrv.frpjump.devices.DisplayFailure
 import ru.adsrv.frpjump.devices.displayFailure
 import ru.adsrv.frpjump.ui.userMessage
 import ru.adsrv.frpjump.FrpJumpApp
-import ru.adsrv.frpjump.devices.DeviceDirectory
+import ru.adsrv.frpjump.devices.DeviceSource
 import ru.adsrv.frpjump.devices.DeviceList
 import ru.adsrv.frpjump.devices.DeviceRow
 import ru.adsrv.frpjump.session.Notice
@@ -49,9 +50,19 @@ data class DevicesUiState(
  * while it is shown.
  */
 class DevicesViewModel(private val app: FrpJumpApp) : ViewModel() {
-    private val directory: StateFlow<DeviceDirectory?> = app.profiles.state.map { it.current?.devices }
+    private val directory: StateFlow<DeviceSource?> = app.profiles.state.map { it.current?.devices }
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.Eagerly, app.profiles.current?.devices)
+    val cloud = app.profiles.state.map { state -> state.current?.cloud?.let { state.current!!.id to it } }
+        .distinctUntilChanged().stateIn(viewModelScope, SharingStarted.Eagerly, app.profiles.current?.let { r -> r.cloud?.let { r.id to it } })
+    suspend fun loadCloudFiltered(catalog: ru.adsrv.frpjump.wbcloud.WbCatalog) {
+        catalog.view.first { !it.loading }
+        while (true) {
+            val before = catalog.view.value.nextPage ?: break
+            catalog.more()
+            if (catalog.view.value.nextPage == before) break
+        }
+    }
     private val refreshing = MutableStateFlow(false)
 
     /** The list is on screen. */
@@ -77,7 +88,7 @@ class DevicesViewModel(private val app: FrpJumpApp) : ViewModel() {
     init {
         // A switch hands "wanted" over to the profile now shown.
         viewModelScope.launch {
-            var previous: DeviceDirectory? = null
+            var previous: DeviceSource? = null
             directory.collect { now ->
                 // A pull of the profile left behind no longer spins on this one's list.
                 if (previous != null && previous != now) refreshing.value = false
@@ -95,7 +106,7 @@ class DevicesViewModel(private val app: FrpJumpApp) : ViewModel() {
         if (visible) want(now) else now.want(this, false)
     }
 
-    private fun want(devices: DeviceDirectory) {
+    private fun want(devices: DeviceSource) {
         devices.want(this, true)
         viewModelScope.launch { devices.refresh() }
     }

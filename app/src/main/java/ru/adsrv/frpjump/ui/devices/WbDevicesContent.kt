@@ -1,0 +1,130 @@
+package ru.adsrv.frpjump.ui.devices
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.Alignment
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.*
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
+import androidx.compose.foundation.border
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import ru.adsrv.frpjump.R
+import ru.adsrv.frpjump.devices.DeviceRow
+import ru.adsrv.frpjump.ui.enroll.WbSignIn
+import ru.adsrv.frpjump.ui.SearchBar
+import ru.adsrv.frpjump.ui.SearchGlyph
+import ru.adsrv.frpjump.ui.AppTheme
+import ru.adsrv.frpjump.ui.HeaderControlHeight
+import ru.adsrv.frpjump.ui.HeaderControlRadius
+import ru.adsrv.frpjump.ui.HeaderFaceInset
+import ru.adsrv.frpjump.ui.mainTabHeaderFrame
+import ru.adsrv.frpjump.ui.profiles.ProfileItem
+import ru.adsrv.frpjump.wbcloud.WbCatalog
+import ru.adsrv.frpjump.wbcloud.WbCatalogView
+
+@Composable
+internal fun WbDevicesScreen(vm: DevicesViewModel, profileId: String, catalog: WbCatalog, view: WbCatalogView, state: DevicesUiState,
+    profiles: List<ProfileItem>, onProfiles: () -> Unit, onSettings: () -> Unit, onAsk: ((String, DeviceRow) -> Unit)?) {
+    var signingIn by remember(catalog) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val snackbar = remember { SnackbarHostState() }
+    var paging by remember(catalog) { mutableStateOf<Job?>(null) }
+    LaunchedEffect(catalog) { catalog.refresh() }
+    if (signingIn) {
+        WbSignIn(onBack = { signingIn = false }, onDone = { signingIn = false }, reauthenticate = catalog)
+        return
+    }
+    WbDevicesContent(view, state, profiles.firstOrNull { it.id == profileId }, onProfiles, onSettings,
+        onSelect = { org ->
+            paging?.cancel()
+            if (org == null) catalog.leaveOrganization() else paging = scope.launch { catalog.select(org) }
+        },
+        onRefresh = { paging?.cancel(); paging = scope.launch { catalog.pull() } },
+        onMore = { paging = scope.launch { catalog.more() } },
+        onFilter = { vm.loadCloudFiltered(catalog) }, onSignIn = { signingIn = true },
+        onFavorite = { id -> if (state.profile == profileId) vm.toggleFavorite(profileId, id) { error -> if (error != null) scope.launch { snackbar.showSnackbar(error) } } },
+        snackbar = snackbar,
+        onAsk = onAsk?.let { ask -> { row -> if (state.profile == profileId) ask(profileId, row) } })
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun WbDevicesContent(view: WbCatalogView, state: DevicesUiState, current: ProfileItem?,
+    onProfiles: () -> Unit, onSettings: () -> Unit,
+    onSelect: (ru.adsrv.frpjump.wbcloud.WbOrganization?) -> Unit,
+    onRefresh: () -> Unit, onMore: () -> Unit, onFilter: suspend () -> Unit, onSignIn: () -> Unit,
+    onFavorite: (String) -> Unit, onAsk: ((DeviceRow) -> Unit)? = null, snackbar: SnackbarHostState = remember { SnackbarHostState() }) {
+    var query by remember(view.selected?.id) { mutableStateOf("") }
+    var online by remember(view.selected?.id) { mutableStateOf(false) }
+    var searching by remember(view.selected?.id) { mutableStateOf(false) }
+    val open = remember(view.selected?.id) { OpenRow() }
+    LaunchedEffect(query, online, view.selected?.id, view.refreshVersion) { if (query.isNotBlank() || online) onFilter() }
+    BackHandler(view.selected != null) { onSelect(null) }
+    Scaffold(modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)), snackbarHost = { SnackbarHost(snackbar) }, topBar = {
+        if (view.selected == null) DevicesHeader(current, onProfiles, onSettings, onSearch = null, showOnline = false)
+        else if (searching) SearchBar(query, { query = it }, { searching = false }, true, {},
+            stringResource(R.string.devices_search), stringResource(R.string.devices_search_hint), retainQuery = true)
+        else Row(Modifier.statusBarsPadding().mainTabHeaderFrame()) {
+            TextButton(onClick = { onSelect(null) }, modifier = Modifier.size(48.dp)) { Text("‹") }
+            Text(view.selected.name, style = MaterialTheme.typography.titleLarge, maxLines = 1,
+                modifier = Modifier.weight(1f).padding(top = 12.dp))
+            IconButton(onClick = { searching = true }, modifier = Modifier.size(48.dp)) {
+                Box(Modifier.padding(HeaderFaceInset).heightIn(min = HeaderControlHeight)
+                    .background(AppTheme.colors.card, RoundedCornerShape(HeaderControlRadius))
+                    .border(1.dp, AppTheme.colors.outline, RoundedCornerShape(HeaderControlRadius)).padding(7.dp), contentAlignment = Alignment.Center) {
+                    Icon(SearchGlyph, contentDescription = stringResource(R.string.devices_search))
+                }
+            }
+            val onlineLabel = stringResource(R.string.wb_online_only)
+            Box(Modifier.heightIn(min = 48.dp).toggleable(online, role = Role.Switch, onValueChange = { online = it })
+                .semantics { contentDescription = onlineLabel }, contentAlignment = Alignment.Center) {
+                Text("● ${if (view.nextPage == null) view.controllers.orEmpty().count { it.online }.toString() else "–"}", modifier = Modifier
+                    .background(if (online) AppTheme.colors.accentContainer else AppTheme.colors.card, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp, vertical = 8.dp))
+            }
+        }
+    }) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding)) {
+            if (view.reauthentication) {
+                Text(stringResource(R.string.wb_session_expired), modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                TextButton(onClick = onSignIn) { Text(stringResource(R.string.wb_reauthenticate)) }
+            }
+            view.error?.let { Text(stringResource(R.string.wb_catalog_failed)); TextButton(onClick = onRefresh) { Text(stringResource(R.string.wb_retry)) } }
+            if (view.loading && view.organizations == null) CircularProgressIndicator(Modifier.padding(16.dp))
+            if (view.reauthentication) return@Column
+            if (view.selected == null) {
+                LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(view.organizations.orEmpty(), key = { it.id }) { org ->
+                        Surface(Modifier.fillMaxWidth().clickable { onSelect(org) }, color = AppTheme.colors.card, shape = RoundedCornerShape(16.dp)) {
+                            Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(org.name)
+                                    view.counts[org.id]?.let { Text(stringResource(R.string.wb_device_count, it), color = AppTheme.colors.muted) }
+                                }
+                                Text("›", color = AppTheme.colors.muted)
+                            }
+                        }
+                    }
+                    if (view.organizations?.isEmpty() == true) item { Text(stringResource(R.string.wb_no_organizations)) }
+                }
+            } else {
+                DeviceRows(state.copy(devices = view.controllers, refreshing = view.loading), query, online, { online = false }, open,
+                    onPull = onRefresh, onOpen = null, onEdit = { _, _ -> },
+                    onFavorite = onFavorite, onAsk = onAsk,
+                    onMore = if (view.nextPage != null && !view.loading && view.error == null && query.isBlank() && !online) onMore else null)
+            }
+        }
+    }
+}

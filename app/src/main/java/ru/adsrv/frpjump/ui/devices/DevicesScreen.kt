@@ -68,6 +68,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.ripple
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
@@ -136,6 +137,14 @@ fun DevicesScreen(
     onAskAssistant: ((String, DeviceRow) -> Unit)? = null,
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
+    val cloud by vm.cloud.collectAsStateWithLifecycle()
+    cloud?.let { (id, catalog) ->
+        androidx.compose.runtime.key(id, catalog) {
+            val view by catalog.view.collectAsStateWithLifecycle()
+            WbDevicesScreen(vm, id, catalog, view, state, profiles, onProfiles, onSettings, onAskAssistant)
+        }
+        return
+    }
     val notice by vm.notice.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -252,7 +261,7 @@ internal fun DevicesContent(
 @Composable
 internal fun DevicesHeader(
     current: ProfileItem?, onProfiles: () -> Unit, onSettings: () -> Unit,
-    online: Int = 0, onlyOnline: Boolean = false, onOnline: (Boolean) -> Unit = {}, query: String = "", onSearch: (() -> Unit)?,
+    online: Int = 0, onlyOnline: Boolean = false, onOnline: (Boolean) -> Unit = {}, query: String = "", onSearch: (() -> Unit)?, showOnline: Boolean = true,
 ) {
     val colors = AppTheme.colors
     val searchLabel = stringResource(R.string.devices_search)
@@ -271,7 +280,7 @@ internal fun DevicesHeader(
                     }
                 }
             }
-            Box(Modifier.heightIn(min = HeaderTouchHeight).toggleable(value = onlyOnline, role = Role.Switch, onValueChange = onOnline).testTag("devices_online_filter").semantics { contentDescription = onlineLabel }, contentAlignment = Alignment.Center) {
+            if (showOnline) Box(Modifier.heightIn(min = HeaderTouchHeight).toggleable(value = onlyOnline, role = Role.Switch, onValueChange = onOnline).testTag("devices_online_filter").semantics { contentDescription = onlineLabel }, contentAlignment = Alignment.Center) {
                 Row(Modifier.padding(horizontal = HeaderFaceInset).heightIn(min = HeaderControlHeight).background(if (onlyOnline) colors.accentContainer else colors.card, RoundedCornerShape(ru.adsrv.frpjump.ui.HeaderControlRadius)).border(1.dp, colors.outline, RoundedCornerShape(ru.adsrv.frpjump.ui.HeaderControlRadius)).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("●", color = colors.online, fontSize = 12.sp)
                     Text(" $online", color = if (onlyOnline) colors.onAccentContainer else colors.ink, fontSize = 14.sp)
@@ -312,9 +321,13 @@ private fun RemovedElsewhereLine(removed: List<ProfileItem>, onClick: () -> Unit
 /** Filtering and ordering are shared with the Devices projection. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun DeviceRows(state: DevicesUiState, query: String, onlyOnline: Boolean, showAll: () -> Unit, openRow: OpenRow, onPull: () -> Unit, onOpen: (String) -> Unit, onEdit: (DeviceRow, Boolean) -> Unit, onFavorite: (String) -> Unit, onAsk: ((DeviceRow) -> Unit)? = null) {
+internal fun DeviceRows(state: DevicesUiState, query: String, onlyOnline: Boolean, showAll: () -> Unit, openRow: OpenRow, onPull: () -> Unit, onOpen: ((String) -> Unit)?, onEdit: (DeviceRow, Boolean) -> Unit, onFavorite: (String) -> Unit, onAsk: ((DeviceRow) -> Unit)? = null, onMore: (() -> Unit)? = null) {
     val listState = rememberLazyListState()
     LaunchedEffect(listState, openRow) { snapshotFlow { listState.isScrollInProgress }.collect { if (it) openRow.close() } }
+    LaunchedEffect(listState, onMore) {
+        if (onMore != null) snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index to listState.layoutInfo.totalItemsCount }
+            .collect { (last, total) -> if (total > 0 && last != null && last >= total - 1) onMore() }
+    }
     LaunchedEffect(state.refreshing) { if (state.refreshing) openRow.close() }
     PullToRefreshBox(isRefreshing = state.refreshing, onRefresh = onPull, modifier = Modifier.fillMaxSize()) {
         LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -347,13 +360,14 @@ internal fun DeviceRows(state: DevicesUiState, query: String, onlyOnline: Boolea
                                 Box(contentAlignment = Alignment.Center) { Text(if (favorite) "★" else "☆", color = AppTheme.colors.onAccentContainer, fontSize = 24.sp) }
                             }
                         }, modifier = Modifier.touchesRow(openRow, device.name)) {
-                        DeviceItem(device, favorite, onClick = { if (open) openRow.close() else onOpen(device.name) }, onFavorite = { onFavorite(device.name) }, onAsk = onAsk?.let { ask -> { ask(device) } }, onEdit = if (state.display) ({ label -> onEdit(device, label) }) else null)
+                        DeviceItem(device, favorite, onClick = onOpen?.let { action -> { if (open) openRow.close() else action(device.name) } }, onFavorite = { onFavorite(device.name) }, onAsk = onAsk?.let { ask -> { ask(device) } }, onEdit = if (state.display) ({ label -> onEdit(device, label) }) else null)
                     }
                 }
             }
             rows(favoriteRows)
             if (favoriteRows.isNotEmpty() && otherRows.isNotEmpty()) item { Text(stringResource(R.string.devices_others), color = AppTheme.colors.muted, fontSize = 13.sp, modifier = Modifier.semantics { heading() }.padding(vertical = 4.dp)) }
             rows(otherRows)
+            if (onMore != null) item { CircularProgressIndicator(Modifier.padding(12.dp)) }
         }
     }
 }
@@ -363,31 +377,32 @@ internal fun DeviceRows(state: DevicesUiState, query: String, onlyOnline: Boolea
  * TalkBack as an action of the row, since the swipe is not.
  */
 @Composable
-private fun DeviceItem(device: DeviceRow, favorite: Boolean, onClick: () -> Unit, onFavorite: () -> Unit, onEdit: ((Boolean) -> Unit)?, onAsk: (() -> Unit)? = null) {
+private fun DeviceItem(device: DeviceRow, favorite: Boolean, onClick: (() -> Unit)?, onFavorite: () -> Unit, onEdit: ((Boolean) -> Unit)?, onAsk: (() -> Unit)? = null) {
     val colors = AppTheme.colors
     val favoriteLabel = stringResource(if (favorite) R.string.favorite_remove else R.string.favorite_add)
     val askLabel = stringResource(R.string.terminal_ask_assistant)
     val stateText = when {
         device.online && device.stale -> wasOnline(device)
         device.online -> stringResource(R.string.device_online)
+        device.serialNumber != null -> stringResource(R.string.device_offline)
         device.lastSeen == null -> stringResource(R.string.device_never_seen)
         else -> stringResource(R.string.device_last_seen, ageText(device.lastSeen))
     }
     // Name, label, state, then the icon's name (the generic glyph says nothing).
     val spoken = listOfNotNull(
-        device.name,
-        device.label,
+        if (device.serialNumber != null) device.label ?: device.serialNumber else device.name,
+        if (device.serialNumber != null) device.serialNumber else device.label,
         stateText,
         stringResource(R.string.favorite_spoken).takeIf { favorite },
         stringResource(R.string.device_disabled).takeIf { device.disabled },
         device.icon?.let { stringResource(it.caption) },
     ).joinToString(", ")
     Surface(
-        onClick = onClick,
         color = colors.card,
         shape = RoundedCornerShape(16.dp),
         modifier = Modifier
             .fillMaxWidth()
+            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
             .testTag("device_" + device.name)
             .semantics {
                 customActions = listOfNotNull(CustomAccessibilityAction(favoriteLabel) { onFavorite(); true }, onAsk?.let { ask -> CustomAccessibilityAction(askLabel) { ask(); true } })
@@ -410,8 +425,8 @@ private fun DeviceItem(device: DeviceRow, favorite: Boolean, onClick: () -> Unit
                 },
             )
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(device.name + if (favorite) " ★" else "", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                LabelAndState(device.label, state = {
+                Text((if (device.serialNumber != null) device.label?.takeIf { it.isNotBlank() } ?: device.serialNumber else device.name) + if (favorite) " ★" else "", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                LabelAndState(if (device.serialNumber != null && !device.label.isNullOrBlank()) device.serialNumber else device.label, state = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             stateText,

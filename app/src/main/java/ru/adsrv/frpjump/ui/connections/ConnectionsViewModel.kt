@@ -16,7 +16,7 @@ import ru.adsrv.frpjump.connections.Connection
 import ru.adsrv.frpjump.connections.ConnectionRow
 import ru.adsrv.frpjump.connections.DeviceGroup
 import ru.adsrv.frpjump.connections.groupByDevice
-import ru.adsrv.frpjump.devices.DeviceDirectory
+import ru.adsrv.frpjump.devices.DeviceSource
 import ru.adsrv.frpjump.ssh.SshAuthMethod
 import ru.adsrv.frpjump.tunnel.Waiting
 
@@ -63,7 +63,7 @@ class ConnectionsViewModel(private val app: FrpJumpApp) : ViewModel() {
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ConnectionsUiState())
 
     /** The device lists this tab has asked the pollers to keep fresh. */
-    private var wanted: Set<DeviceDirectory> = emptySet()
+    private var wanted: Set<DeviceSource> = emptySet()
 
     /** Asks the other profiles' lists again while the tab shows. */
     private var slowLoop: Job? = null
@@ -99,12 +99,12 @@ class ConnectionsViewModel(private val app: FrpJumpApp) : ViewModel() {
     fun pull() {
         refreshing.value = true
         viewModelScope.launch {
-            app.profileInformation.refreshAll()
+            kotlinx.coroutines.coroutineScope { runtimes().forEach { launch { it.devices.pull() } } }
             refreshing.value = false
         }
     }
 
-    private fun runtimes() = app.profiles.state.value.runtimes.values.toList()
+    private fun runtimes() = app.profiles.state.value.runtimes.values.filter { it.cloud == null }
 
     /** Marks every profile's list wanted; the ones not wanted before are asked now (their fetches). */
     private fun wantLists() {
@@ -133,11 +133,11 @@ private const val OTHER_PROFILES_MS = 10_000L
 /** Presentation only; inventory and Undo rules belong to the shared API. */
 internal fun connectionsUiState(information: ru.adsrv.frpjump.profiles.ProfileInformationState) =
     ConnectionsUiState(
-        groups = groupByDevice(information.profiles.flatMap { it.rows }, information.profiles.associate { it.id to it.devices?.devices }),
+        groups = groupByDevice(information.profiles.filterNot { it.cloud }.flatMap { it.rows }, information.profiles.associate { it.id to it.devices?.devices }),
         colors = information.profiles.associate { it.id to it.color },
         profileNames = information.profiles.associate { it.id to it.name },
         tunnelStates = information.profiles.mapNotNull { profile -> profile.tunnels?.let { profile.id to it } }.toMap(),
-        devices = information.profiles.flatMap { profile ->
+        devices = information.profiles.filterNot { it.cloud }.flatMap { profile ->
             val known = profile.devices?.devices.orEmpty().map { device ->
                 DeviceGroup(profile.id, device.name, device, emptyList())
             }

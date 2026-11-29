@@ -55,15 +55,17 @@ fun SecretField(
      * cannot be selected and copied to the clipboard.
      */
     noPersonalizedLearning: Boolean = false,
+    enabled: Boolean = true,
+    modifier: Modifier = Modifier,
 ) {
     if (noPersonalizedLearning) {
         @OptIn(ExperimentalComposeUiApi::class)
         InterceptPlatformTextInput(
             interceptor = { request, session -> session.startInputMethod(NoPersonalizedLearning(request)) },
-            content = { SecretFieldBody(value, onValueChange, label, saved, savedSpoken, contentType, canShow = false) },
+            content = { SecretFieldBody(value, onValueChange, label, saved, savedSpoken, contentType, canShow = false, enabled = enabled, modifier = modifier) },
         )
     } else {
-        SecretFieldBody(value, onValueChange, label, saved, savedSpoken, contentType, canShow = true)
+        SecretFieldBody(value, onValueChange, label, saved, savedSpoken, contentType, canShow = true, enabled = enabled, modifier = modifier)
     }
 }
 
@@ -86,6 +88,8 @@ private fun SecretFieldBody(
     contentType: ContentType?,
     /** False for a field that must never put its text on the screen as text, where it could be selected and copied. */
     canShow: Boolean,
+    enabled: Boolean,
+    modifier: Modifier,
 ) {
     var shown by remember { mutableStateOf(false) }
     var focused by remember { mutableStateOf(false) }
@@ -98,11 +102,12 @@ private fun SecretFieldBody(
         label = if (showSaved) null else ({ Text(label) }),
         // The dots are for the eye: TalkBack hears "Password, saved".
         placeholder = if (showSaved) ({ Text(saved.orEmpty(), modifier = Modifier.clearAndSetSemantics {}) }) else null,
-        modifier = Modifier
+        modifier = modifier
             .onFocusChanged { focused = it.isFocused }
             .then(if (showSaved) Modifier.semantics { contentDescription = savedSpoken ?: label } else Modifier)
             .then(if (fillable != null) Modifier.semantics { this.contentType = fillable } else Modifier),
         singleLine = true,
+        enabled = enabled,
         visualTransformation = if (shown) VisualTransformation.None else PasswordVisualTransformation(),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
         trailingIcon = if (canShow) {

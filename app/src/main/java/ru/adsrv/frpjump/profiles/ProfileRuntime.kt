@@ -78,6 +78,7 @@ class ProfileRuntime(
     /** The id of the profile the app shows. */
     private val currentId: StateFlow<String?>,
     private val shared: ProfileShared,
+    val cloud: ru.adsrv.frpjump.wbcloud.WbCatalog? = null,
 ) {
 
     val session = ProfileSession()
@@ -108,7 +109,7 @@ class ProfileRuntime(
     private var activated = false
     private var closed = false
 
-    val devices = DeviceDirectory(store, shared.api, session, deviceCache, featuresCache, scope)
+    val devices: ru.adsrv.frpjump.devices.DeviceSource = cloud ?: DeviceDirectory(store, shared.api, session, deviceCache, featuresCache, scope)
     val tunnels = TunnelManager(
         profile = id,
         enrollment = store::state,
@@ -169,6 +170,7 @@ class ProfileRuntime(
                 .drop(1)
                 .collect { if (tunnels.state.value.tunnels.isNotEmpty()) tunnels.reapply() }
         }
+        if (cloud != null) return
         Poller(
             scope = scope,
             visible = shared.visible,

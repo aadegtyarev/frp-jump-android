@@ -1694,4 +1694,25 @@
     <string name="connection_assistant_sheet_connection_upload">For this connection: file uploads (since %1$s).</string>
     <string name="connection_assistant_sheet_session_http_both">For session: HTTP POST and file uploads.</string>
     <string name="connection_assistant_sheet_connection_http_both">For this connection: HTTP POST and file uploads (latest permission: %1$s).</string>
+    <string name="wb_sign_in">Sign in</string>
+    <string name="wb_email">Email</string>
+    <string name="wb_password">Password</string>
+    <string name="wb_second_factor">Enter an authenticator or recovery code.</string>
+    <string name="wb_code">Code</string>
+    <string name="wb_wrong_account">Sign in to the same account.</string>
+    <string name="wb_offline">Cannot reach WB Cloud. Try again.</string>
+    <string name="wb_login_failed">Sign-in failed. Check your details and try again.</string>
+    <string name="wb_frp_description">Connect with an invitation</string>
+    <string name="wb_cloud_description">Devices in your cloud account</string>
+    <string name="wb_load_more">Load more</string>
+    <string name="wb_online_only">Online only</string>
+    <string name="wb_sign_in_again">Session expired. Sign in again</string>
+    <string name="wb_catalog_failed">Could not load WB Cloud.</string>
+    <string name="wb_retry">Retry</string>
+    <string name="wb_no_organizations">No organizations.</string>
+    <string name="wb_confirm_title">Confirm sign-in</string>
+    <string name="wb_confirm">Confirm</string>
+    <string name="wb_session_expired">WB Cloud session expired.</string>
+    <string name="wb_device_count">Devices: %1$d</string>
+    <string name="wb_reauthenticate">Sign in again</string>
 </resources>

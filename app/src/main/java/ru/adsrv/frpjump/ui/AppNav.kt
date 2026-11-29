@@ -261,12 +261,14 @@ fun AppNav() {
         composable(Routes.ENROLL) {
             val profilesVm = viewModel { ProfilesViewModel(app) }
             val profiles by profilesVm.items.collectAsStateWithLifecycle()
+            val profileState by app.profiles.state.collectAsStateWithLifecycle()
             var sheet by rememberSaveable { mutableStateOf(false) }
             EnrollScreen(
                 vm = viewModel { EnrollViewModel(app, takesNotices = true) },
                 onEnrolled = { nav.replaceAll(Routes.DEVICES) },
                 onBack = null,
                 onOtherProfiles = { sheet = true }.takeIf { profiles.size > 1 },
+                chooseProvider = profileState.index.profiles.isEmpty(),
             )
             if (sheet) ProfileListSheet(profilesVm, nav, app, onDismiss = { sheet = false })
         }
@@ -276,6 +278,7 @@ fun AppNav() {
                 vm = viewModel { EnrollViewModel(app, takesNotices = false) },
                 onEnrolled = { nav.replaceAll(Routes.DEVICES) },
                 onBack = { nav.popBackStack() },
+                chooseProvider = true,
             )
         }
         composable(Routes.PROFILE) { entry ->
@@ -709,6 +712,7 @@ private suspend fun routeFor(app: FrpJumpApp): String = profileRoute(app.profile
 internal suspend fun profileRoute(profiles: ru.adsrv.frpjump.profiles.Profiles): String = withContext(Dispatchers.IO) {
     if (!profiles.load()) return@withContext Routes.STORAGE
     val saved = profiles.state.value.index.currentProfile
+    if (saved?.provider == "wb_cloud") return@withContext if (profiles.runtime(saved.id) != null) Routes.DEVICES else Routes.STORAGE
     if (saved?.activationPending == true && profiles.runtime(saved.id) == null) {
         return@withContext if (profiles.savedCredentials(saved.id)?.state() is StoredEnrollment.NotEnrolled) Routes.ENROLL else Routes.STORAGE
     }

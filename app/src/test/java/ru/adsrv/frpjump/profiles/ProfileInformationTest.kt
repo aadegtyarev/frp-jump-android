@@ -81,7 +81,7 @@ class SyntheticProfileInformation : AutoCloseable {
     }.build()
     private val record = RestoreRecord(MemoryStorage()).apply { load() }
     init { api = FrpJumpApi(http) }
-    private val shared = ProfileShared(api, LocalPortStore(MemoryStorage()), MutableStateFlow(AppSettings()),
+    val shared = ProfileShared(api, LocalPortStore(MemoryStorage()), MutableStateFlow(AppSettings()),
         MutableStateFlow(false), File("synthetic-no-frpc"), File("synthetic-no-frpc-root"), { error("No service") }, scope,
         { file -> files.getOrPut(file.path) { MemoryStorage() } }, DirectKeptStore(MemoryStorage()), MutableStateFlow(null), record)
     val profiles = listOf(Profile("work", "Work", "green", "secret-alias"), Profile("home", "Home", "blue", "secret-alias-2"))

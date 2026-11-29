@@ -38,7 +38,7 @@ private fun profileInformationPage(state: ProfileInformationState, query: Profil
         put("stale_device_lists", profiles.count { it.devices?.let { d -> d.stale || d.devices?.any { row -> row.stale || row.checking } == true } == true })
         put("unreachable_profiles", profiles.count { it.devices?.unreachable == true })
         put("complete", state.loaded && state.failure == null && profiles.all { p ->
-            p.available && p.devices?.let { d -> d.devices != null && !d.stale && !d.unreachable && d.error == null && d.devices.none { it.stale || it.checking } } == true
+            p.available && p.devices?.let { d -> d.devices != null && !d.stale && !d.partial && !d.unreachable && d.error == null && d.devices.none { it.stale || it.checking } } == true
         })
     }
     fun page(records: List<JsonObject>, total: Int, next: Int?) = buildJsonObject {
@@ -96,7 +96,7 @@ private fun profileRecords(profiles: List<ProfileInformationPart>, query: String
         if (all) yield(ProfileRecord { limit -> profileRecord(p, null, null, limit) })
         if (!p.available) continue
         for (device in p.devices?.devices.orEmpty()) {
-            if (all || searchMatches(device.name, query) || searchMatches(device.label, query))
+            if (all || searchMatches(device.name, query) || searchMatches(device.label, query) || searchMatches(device.serialNumber, query))
                 yield(ProfileRecord { limit -> profileRecord(p, device, null, limit) })
         }
         for (row in p.rows) {
@@ -128,7 +128,7 @@ private fun profileRecord(p: ProfileInformationPart, device: DeviceRow?, row: Co
             put("activation_pending", p.activationPending); put("available", p.available)
             put("device_list", p.devices?.let { d -> buildJsonObject {
                 put("known", d.devices != null); put("updated_at", d.updatedAt?.toString()?.let(::JsonPrimitive) ?: JsonNull)
-                put("stale", d.stale); put("unreachable", d.unreachable)
+                put("stale", d.stale); if (d.partial) put("partial", true); put("unreachable", d.unreachable)
                 put("error", ProfileErrorField.DEVICE_LIST_ERROR.json(d.error))
             } } ?: JsonNull)
             put("tunnel_state", p.tunnels?.let { t -> buildJsonObject {
@@ -140,6 +140,7 @@ private fun profileRecord(p: ProfileInformationPart, device: DeviceRow?, row: Co
         }
         put("device", device?.let { d -> buildJsonObject {
             put("name", text(d.name, "device.name")); put("label", d.label?.let { JsonPrimitive(text(it, "device.label")) } ?: JsonNull)
+            d.serialNumber?.let { put("serial_number", text(it, "device.serial_number")) }
             put("online", d.online); put("disabled", d.disabled); put("stale", d.stale); put("checking", d.checking)
             put("last_seen", d.lastSeen?.let { age -> buildJsonObject { put("unit", age.unit.name); put("count", age.count) } } ?: JsonNull)
         } } ?: JsonNull)

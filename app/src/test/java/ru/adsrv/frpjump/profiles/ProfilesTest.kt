@@ -62,6 +62,30 @@ class ProfilesTest {
     }
 
     @Test
+    fun `cloud preparation or index failure leaves no pending profile or key`() = runBlocking {
+        for (failOpen in listOf(true, false)) {
+            val store = store()
+            val existing = store.add(credentials("existing.example"))
+            val profiles = Profiles(store, record.profiles) { profile, owner, current ->
+                if (profile.provider == "wb_cloud" && failOpen) error("synthetic preparation failure")
+                ProfileRuntime(profile.id, owner.credentials(profile), owner.dir(profile.id), current, shared,
+                    if (profile.provider == "wb_cloud") owner.cloudCatalog(profile) else null)
+            }
+            assertTrue(profiles.load())
+            if (!failOpen) files.crashOn = ProfileFiles.INDEX
+            val failed = runCatching { profiles.enrollCloud(ru.adsrv.frpjump.wbcloud.WbIdentity("u", "synthetic@example.invalid"), ru.adsrv.frpjump.wbcloud.WbTokens("a", "r")) }
+            assertTrue(failed.isFailure)
+            assertEquals(listOf(existing.id), profiles.state.value.index.profiles.map { it.id })
+            assertEquals(existing.id, profiles.state.value.index.current)
+            assertEquals(listOf(existing.id), store.index().profiles.map { it.id })
+            assertFalse(File(filesDir, "profiles/id$ids").exists())
+            assertFalse(keystore.keys.containsKey(profileKeyAlias("id$ids")))
+            profiles.current?.close()
+            store.remove(existing.id)
+        }
+    }
+
+    @Test
     fun `switching shows the other profile and survives a restart, the same or an unknown id changes nothing`() = runBlocking {
         val profiles = profiles()
         assertTrue(profiles.load())

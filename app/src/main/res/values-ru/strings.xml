@@ -1747,4 +1747,25 @@
     <string name="connection_assistant_sheet_connection_upload">Для подключения: отправка файлов (с %1$s).</string>
     <string name="connection_assistant_sheet_session_http_both">Для сессии: HTTP POST и отправка файлов.</string>
     <string name="connection_assistant_sheet_connection_http_both">Для подключения: HTTP POST и отправка файлов (последнее разрешение: %1$s).</string>
+    <string name="wb_sign_in">Войти</string>
+    <string name="wb_email">Электронная почта</string>
+    <string name="wb_password">Пароль</string>
+    <string name="wb_second_factor">Введите код из приложения или резервный код.</string>
+    <string name="wb_code">Код</string>
+    <string name="wb_wrong_account">Войдите в тот же аккаунт.</string>
+    <string name="wb_offline">Не удалось связаться с WB Cloud. Повторите попытку.</string>
+    <string name="wb_login_failed">Не удалось войти. Проверьте данные и повторите попытку.</string>
+    <string name="wb_frp_description">Подключение по приглашению</string>
+    <string name="wb_cloud_description">Устройства облачного аккаунта</string>
+    <string name="wb_load_more">Загрузить ещё</string>
+    <string name="wb_online_only">Только онлайн</string>
+    <string name="wb_sign_in_again">Сессия истекла. Войти снова</string>
+    <string name="wb_catalog_failed">Не удалось загрузить WB Cloud.</string>
+    <string name="wb_retry">Повторить</string>
+    <string name="wb_no_organizations">Нет организаций.</string>
+    <string name="wb_confirm_title">Подтверждение входа</string>
+    <string name="wb_confirm">Подтвердить</string>
+    <string name="wb_session_expired">Сессия WB Cloud истекла.</string>
+    <string name="wb_device_count">Устройств: %1$d</string>
+    <string name="wb_reauthenticate">Войти снова</string>
 </resources>

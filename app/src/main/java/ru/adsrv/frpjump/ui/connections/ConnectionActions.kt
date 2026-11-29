@@ -82,7 +82,7 @@ import java.io.IOException
  * runs on the IO dispatcher; [scope] is the screen's view model's.
  */
 class ConnectionActions(private val app: FrpJumpApp, private val scope: CoroutineScope) {
-    private fun runtime(profile: String) = app.profiles.runtime(profile)
+    private fun runtime(profile: String) = app.profiles.runtime(profile)?.takeIf { it.cloud == null }
 
     /**
      * The connections the assistant may act on without a question now (the card's assistant mark and its sheet): per connection, the tools of its "For session"

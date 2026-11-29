@@ -33,6 +33,7 @@ data class ProfileInformationPart(
     val rows: List<ConnectionRow> = emptyList(),
     val tunnels: TunnelsState? = null,
     val sshMethods: Map<String, SshAuthMethod> = emptyMap(),
+    val cloud: Boolean = false,
 )
 
 /** The same read/ordinary refresh seam for Devices, Connections and Chat.
@@ -62,7 +63,7 @@ class ProfileInformation(
 
     /** Same ordinary pull used by Connections: one pull per currently available runtime. */
     suspend fun refreshAll() = coroutineScope {
-        profiles.value.runtimes.values.map { r -> async { r.devices.pull() } }.awaitAll()
+        profiles.value.runtimes.values.map { r -> async { r.devices.pullAll() } }.awaitAll()
         Unit
     }
 }
@@ -77,5 +78,5 @@ internal fun profileInformationPart(
 ): ProfileInformationPart {
     val shown = tunnels.withoutDark(PendingUndo.darkTunnels(hidden, profile.id))
     val rows = connectionRows(profile.id, connections, shown, hidden = PendingUndo.connectionIds(hidden, profile.id))
-    return ProfileInformationPart(profile.id, profile.name, profile.color, profile.activationPending, true, devices, rows, shown)
+    return ProfileInformationPart(profile.id, profile.name, profile.color, profile.activationPending, true, devices, rows, shown, cloud = profile.provider == "wb_cloud")
 }
