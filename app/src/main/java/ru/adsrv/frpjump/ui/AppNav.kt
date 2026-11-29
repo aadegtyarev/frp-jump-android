@@ -1,6 +1,8 @@
 package ru.adsrv.frpjump.ui
 
 import android.net.Uri
+import android.content.SharedPreferences
+import android.content.Context
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -13,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -29,6 +32,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
@@ -123,6 +127,8 @@ internal object Routes {
 fun AppNav() {
     val app = LocalContext.current.applicationContext as FrpJumpApp
     val nav = rememberNavController()
+    val tabs = remember { MainTabMemory(app.getSharedPreferences("main_tab", Context.MODE_PRIVATE)) }
+    RememberMainTab(nav, tabs)
     val removed by app.currentProfileRemoved.collectAsStateWithLifecycle(false)
     // The server rejected the current profile's token: its polling has stopped; say so wherever we are.
     LaunchedEffect(removed) {
@@ -137,24 +143,24 @@ fun AppNav() {
     val openChat by app.openAssistantRequest.collectAsStateWithLifecycle()
     LaunchedEffect(openChat) {
         if (!openChat) return@LaunchedEffect
-        val route = nav.currentBackStackEntryFlow.map { it.destination.route }.first { it != Routes.LOADING }
+        val route = tabs.awaitDestination(nav)
         app.openAssistantRequest.value = false
-        if (route in setOf(Routes.ENROLL, Routes.REMOVED, Routes.STORAGE) || !app.settings.assistantAvailability.enabled) return@LaunchedEffect
+        if (!notificationRouteAllowed(route) || !app.settings.assistantAvailability.enabled) return@LaunchedEffect
         nav.openAssistant()
     }
     // "The assistant needs your input": its notification's Open (set in-process by its trampoline) opens that session as a tab, once.
     val showSession by app.showSessionRequest.collectAsStateWithLifecycle()
     LaunchedEffect(showSession) {
         val id = showSession ?: return@LaunchedEffect
-        val route = nav.currentBackStackEntryFlow.map { it.destination.route }.first { it != Routes.LOADING }
+        val route = tabs.awaitDestination(nav)
         app.showSessionRequest.value = null
-        if (route in setOf(Routes.ENROLL, Routes.REMOVED, Routes.STORAGE)) return@LaunchedEffect
+        if (!notificationRouteAllowed(route)) return@LaunchedEffect
         app.assistantSessions.show(id)?.let { nav.navigate(Routes.terminal(it.id)) }
     }
     NavHost(navController = nav, startDestination = Routes.LOADING) {
         composable(Routes.LOADING) {
             // Profiles load (and v1 data is upgraded) off the main thread; then go where they say.
-            LaunchedEffect(Unit) { nav.replaceAll(routeFor(app)) }
+            LaunchedEffect(Unit) { tabs.start(nav, routeFor(app)) }
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
         }
         composable(Routes.REMOVED) {
@@ -607,13 +613,59 @@ internal fun NavHostController.openDeviceTunnels(profile: String, device: String
 }
 
 /** Switches tabs: one entry per tab on top of Devices, each keeping its state; Back leads to Devices. */
-private fun NavHostController.goToTab(tab: Tab) {
+internal fun NavHostController.goToTab(tab: Tab) {
     navigate(Routes.of(tab)) {
         popUpTo(Routes.DEVICES) { saveState = true }
         launchSingleTop = true
         restoreState = true
     }
     if (tab == Tab.CONNECTIONS) requestTunnelScope(arrayListOf())
+}
+
+internal fun notificationRouteAllowed(route: String?) = route != null && route !in setOf(Routes.ENROLL, Routes.REMOVED, Routes.STORAGE)
+
+/** Remembers only actual main destinations, including a return through Back. */
+internal class MainTabMemory(private val preferences: SharedPreferences) {
+    private var starting = false
+    private val ready = MutableStateFlow(false)
+
+    fun destination(route: String?) {
+        if (starting || route == null || route == Routes.LOADING) return
+        if (Tab.entries.any { Routes.of(it) == route }) preferences.edit().putString("tab", route).apply()
+        ready.value = true
+    }
+
+    suspend fun awaitDestination(nav: NavHostController): String? {
+        ready.first { it }
+        return nav.currentDestination?.route
+    }
+
+    fun start(nav: NavHostController, profileRoute: String) {
+        val saved = preferences.all["tab"] as? String
+        val tab = Tab.entries.firstOrNull { Routes.of(it) == saved } ?: Tab.DEVICES
+        starting = true
+        try {
+            nav.replaceAll(profileRoute)
+            if (profileRoute == Routes.DEVICES && tab != Tab.DEVICES) {
+                nav.goToTab(tab)
+            }
+        } finally {
+            starting = false
+        }
+        destination(nav.currentDestination?.route)
+    }
+
+}
+
+@Composable
+internal fun RememberMainTab(nav: NavHostController, tabs: MainTabMemory) {
+    DisposableEffect(nav, tabs) {
+        val listener = androidx.navigation.NavController.OnDestinationChangedListener { _, destination, _ ->
+            tabs.destination(destination.route)
+        }
+        nav.addOnDestinationChangedListener(listener)
+        onDispose { nav.removeOnDestinationChangedListener(listener) }
+    }
 }
 
 /** The web view of [row]'s tunnel. */
