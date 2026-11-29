@@ -12,6 +12,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -79,7 +84,7 @@ import java.time.Instant
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun FilesScreen(vm: FilesSession, onBack: () -> Unit) {
+fun FilesScreen(vm: FilesSession, onBack: () -> Unit, onWbChangeLogin: (ru.adsrv.frpjump.files.WbFilesTarget) -> Unit = {}) {
     val state by vm.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val colors = AppTheme.colors
@@ -178,7 +183,7 @@ fun FilesScreen(vm: FilesSession, onBack: () -> Unit) {
         return
     }
     val t = vm.target
-    val title = t?.let { it.device + if (it.port != 22) ":${it.port}" else "" } ?: stringResource(R.string.files)
+    val title = vm.title ?: stringResource(R.string.files)
     Scaffold(
         containerColor = colors.ground,
         topBar = {
@@ -212,7 +217,7 @@ fun FilesScreen(vm: FilesSession, onBack: () -> Unit) {
                 )
             } else AppTopBar(
                 title = title,
-                subtitle = t?.let { state.user + " · " + statusWord(state.status) },
+                subtitle = vm.title?.let { state.user + " · " + statusWord(state.status) },
                 onBack = leave,
                 actions = {
                     if (state.status != FilesStatus.Gone) {
@@ -253,7 +258,7 @@ fun FilesScreen(vm: FilesSession, onBack: () -> Unit) {
         },
         floatingActionButton = {
             // While selecting, the bar has the actions; "+" would be one too many.
-            if (state.online && !state.selection.active) {
+            if (state.online && !state.selection.active && !vm.readOnly) {
                 FloatingActionButton(
                     onClick = { pickUploads.launch(arrayOf("*/*")) },
                     containerColor = colors.strong,
@@ -266,6 +271,7 @@ fun FilesScreen(vm: FilesSession, onBack: () -> Unit) {
         Column(
             Modifier
                 .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal))
                 .padding(top = padding.calculateTopPadding()),
         ) {
             if (state.status != FilesStatus.Gone) {
@@ -274,7 +280,9 @@ fun FilesScreen(vm: FilesSession, onBack: () -> Unit) {
             Box(Modifier.fillMaxWidth().height(2.dp)) {
                 if (state.busy && state.entries.isNotEmpty()) LinearProgressIndicator(color = colors.accent, trackColor = colors.ground, modifier = Modifier.fillMaxWidth())
             }
-            FilesBanner(state.status, onRetry = vm::refresh, onChangeLogin = { changingLogin = true })
+            FilesBanner(state.status, onRetry = vm::refresh, onChangeLogin = {
+                if (vm.readOnly) vm.wbLoginTarget?.let(onWbChangeLogin) else changingLogin = true
+            })
             PullToRefreshBox(
                 isRefreshing = state.refreshing,
                 onRefresh = vm::refresh,
@@ -326,7 +334,7 @@ fun FilesScreen(vm: FilesSession, onBack: () -> Unit) {
                         )
                         HorizontalDivider(color = colors.divider, modifier = Modifier.padding(start = 70.dp))
                     }
-                    if (filtering && state.path != null && state.status != FilesStatus.Gone) {
+                    if (filtering && state.path != null && state.status != FilesStatus.Gone && !vm.readOnly) {
                         subfolderSearch(
                             query = text,
                             search = state.deepSearch?.takeIf { it.query == text && it.root == state.path },

@@ -20,10 +20,15 @@ data class FilesTarget(
 class FileTargets {
     private val next = AtomicInteger(1)
     private val targets = ConcurrentHashMap<Int, FilesTarget>()
+    private val wbTargets = ConcurrentHashMap<Int, WbFilesTarget>()
 
     fun put(target: FilesTarget): Int = next.getAndIncrement().also { targets[it] = target }
 
     fun get(id: Int): FilesTarget? = targets[id]
+
+    fun putWb(target: WbFilesTarget): Int = next.getAndIncrement().also { wbTargets[it] = target }
+
+    fun getWb(id: Int): WbFilesTarget? = wbTargets[id]
 
     /** Another login for the same screen ("Change login"). */
     fun replace(id: Int, target: FilesTarget) {
@@ -35,5 +40,6 @@ class FileTargets {
 
     fun remove(id: Int) {
         targets.remove(id)
+        wbTargets.remove(id)
     }
 }

@@ -179,6 +179,7 @@ fun TerminalScreen(
     /** Tests only: stands in for "the tab is Open" and for the system picker, which an emulator without an SSH server cannot reach. */
     imageHooks: ImageEntryHooks? = null,
     onWbLogin: (WbTransport, Boolean) -> Unit = { _, _ -> },
+    onOpenWbFiles: ((WbTransport) -> Unit)? = null,
 ) {
     val all by sessions.ownerTabs.collectAsStateWithLifecycle()
     val stored by snippetStore.snippets.collectAsStateWithLifecycle()
@@ -624,7 +625,14 @@ fun TerminalScreen(
                 actions = {
                     val smaller = stringResource(R.string.terminal_text_smaller)
                     val larger = stringResource(R.string.terminal_text_larger)
-                    IconButton(enabled = selectedFrp != null, onClick = { selectedFrp?.let(onOpenFiles) }) {
+                    val cloud = selected as? WbTransport
+                    IconButton(
+                        enabled = selectedFrp != null || (cloud != null && state == SshState.Open && onOpenWbFiles != null),
+                        onClick = {
+                            if (cloud == null) selectedFrp?.let(onOpenFiles)
+                            else if (selectedNow(cloud) && cloud.state.value == SshState.Open) onOpenWbFiles?.invoke(cloud)
+                        },
+                    ) {
                         Icon(FolderGlyph, contentDescription = stringResource(R.string.files), modifier = Modifier.size(20.dp))
                     }
                     IconButton(onClick = { setFullscreen(true) }) {

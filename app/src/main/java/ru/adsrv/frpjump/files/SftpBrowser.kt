@@ -24,7 +24,7 @@ import java.util.concurrent.TimeUnit
  * and login); [fs] is the device's file system over it, for
  * [readFolder], [downloadInto] and [uploadInto] on the IO dispatcher.
  */
-class SftpBrowser(val connector: SshConnector) : Closeable {
+class SftpBrowser(val connector: SshConnector) : FilesConnection {
     @Volatile
     private var ssh: SSHClient? = null
 
@@ -52,7 +52,7 @@ class SftpBrowser(val connector: SshConnector) : Closeable {
     /** Whether the connection still stands (a dropped one is opened again). */
     val isOpen: Boolean get() = sftp != null && ssh?.isConnected == true && ssh?.isAuthenticated == true
 
-    val fs: RemoteFs = SftpFs { sftp ?: throw IOException("not connected") }
+    override val fs: RemoteFs = SftpFs { sftp ?: throw IOException("not connected") }
 
     /**
      * [command] on an exec channel of this connection, next to SFTP.

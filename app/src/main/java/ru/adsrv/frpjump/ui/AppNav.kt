@@ -94,7 +94,10 @@ import ru.adsrv.frpjump.wbcloud.WbTerminalSignInFailure
 import ru.adsrv.frpjump.ui.ssh.SshLoginDialog
 import ru.adsrv.frpjump.ui.ssh.WbLoginDialog
 import ru.adsrv.frpjump.ssh.SshLogin
+import ru.adsrv.frpjump.wbcloud.WbWebTarget
 import ru.adsrv.frpjump.wbcloud.WbWebKind
+import ru.adsrv.frpjump.wbcloud.WbFilesTransport
+import ru.adsrv.frpjump.files.WbFilesTarget
 import ru.adsrv.frpjump.wbcloud.WbTerminalTransport
 
 internal object Routes {
@@ -143,6 +146,8 @@ fun AppNav() {
     val nav = rememberNavController()
     var wbWebTarget by remember { mutableStateOf<ru.adsrv.frpjump.wbcloud.WbWebTarget?>(null) }
     var wbTerminalTarget by remember { mutableStateOf<ru.adsrv.frpjump.wbcloud.WbTerminalTarget?>(null) }
+    var wbFilesUser by remember { mutableStateOf<String?>(null) }
+    var wbOpeningFiles by remember { mutableStateOf(false) }
     var wbReplaceId by remember { mutableStateOf<Int?>(null) }
     var wbFromTerminal by remember { mutableStateOf(false) }
     var wbRefused by remember { mutableStateOf(emptySet<Pair<ru.adsrv.frpjump.wbcloud.WbTerminalTarget, String>>()) }
@@ -330,6 +335,17 @@ fun AppNav() {
                     onCloudTerminal = { target ->
                         if (nav.currentDestination?.route == Routes.DEVICES && app.profiles.state.value.index.current == target.profile) {
                             wbTerminalTarget = target
+                            wbOpeningFiles = false
+                            wbReplaceId = null
+                            wbFromTerminal = false
+                            nav.navigate(Routes.WB_TERMINAL)
+                        }
+                    },
+                    onCloudFiles = { target ->
+                        if (nav.currentDestination?.route == Routes.DEVICES && app.profiles.state.value.index.current == target.profile) {
+                            wbTerminalTarget = target
+                            wbOpeningFiles = true
+                            wbFilesUser = null
                             wbReplaceId = null
                             wbFromTerminal = false
                             nav.navigate(Routes.WB_TERMINAL)
@@ -407,8 +423,17 @@ fun AppNav() {
                     // Only the dialog's next start: a write that fails changes nothing else.
                     app.appScope.launch(Dispatchers.IO) { runCatching { app.profiles.runtime(s.profile)?.sshLogins?.remember(s.device, s.port, login) } }
                 },
+                onOpenWbFiles = { tab ->
+                    wbTerminalTarget = tab.target
+                    wbOpeningFiles = true
+                    wbFilesUser = tab.user
+                    wbReplaceId = null
+                    wbFromTerminal = true
+                    nav.navigate(Routes.WB_TERMINAL)
+                },
                 onWbLogin = { tab, replace ->
                     wbTerminalTarget = tab.target
+                    wbOpeningFiles = false
                     wbReplaceId = tab.id.takeIf { replace }
                     wbFromTerminal = true
                     nav.navigate(Routes.WB_TERMINAL)
@@ -436,7 +461,20 @@ fun AppNav() {
         }
         composable(Routes.FILES) { entry ->
             val id = entry.arguments?.getString("id")?.toIntOrNull() ?: 0
-            FilesScreen(vm = viewModel { FilesViewModel(app, id) }.session, onBack = { nav.popBackStack() })
+            FilesScreen(
+                vm = viewModel { FilesViewModel(app, id) }.session,
+                onBack = { nav.popBackStack() },
+                onWbChangeLogin = { target ->
+                    wbTerminalTarget = ru.adsrv.frpjump.wbcloud.WbTerminalTarget(
+                        target.profile, target.organization, target.controller, target.serial, target.title,
+                    )
+                    wbOpeningFiles = true
+                    wbFilesUser = target.user
+                    wbReplaceId = null
+                    wbFromTerminal = false
+                    nav.navigate(Routes.WB_TERMINAL) { popUpTo(Routes.FILES) { inclusive = true } }
+                },
+            )
         }
         composable(Routes.MQTT) { entry ->
             val id = entry.arguments?.getString("id")?.toIntOrNull() ?: 0
@@ -454,7 +492,12 @@ fun AppNav() {
                 var initial by remember(target) { mutableStateOf<SshLogin?>(null) }
                 var available by remember(target) { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
                 var busy by remember(target) { mutableStateOf(false) }
-                LaunchedEffect(target) { initial = withContext(Dispatchers.IO) { saved.login().copy(method = SshAuthMethod.PASSWORD) } }
+                LaunchedEffect(target) {
+                    val preferredUser = wbFilesUser.takeIf { wbOpeningFiles }
+                    initial = withContext(Dispatchers.IO) {
+                        saved.login().let { it.copy(user = preferredUser ?: it.user, method = SshAuthMethod.PASSWORD) }
+                    }
+                }
                 initial?.let { startingLogin ->
                     SshLoginDialog(
                         target = target.title, initial = startingLogin,
@@ -464,6 +507,7 @@ fun AppNav() {
                         confirmLabel = stringResource(R.string.wb_sign_in),
                         wb = WbLoginDialog(
                             busy = busy,
+                            keyDisclosure = if (wbOpeningFiles) R.string.wb_files_key_disclosure else R.string.wb_key_disclosure,
                             onUserChanged = { user -> scope.launch {
                                 val exists = withContext(Dispatchers.IO) { saved.hasPassword(user) }
                                 available = available + (user to exists)
@@ -476,6 +520,7 @@ fun AppNav() {
                             } },
                             onConnect = { enteredUser, enteredAuth, rememberPassword ->
                                 busy = true
+                                val openingFiles = wbOpeningFiles
                                 val replaceId = wbReplaceId
                                 scope.launch {
                                     val user = enteredUser.trim()
@@ -491,19 +536,13 @@ fun AppNav() {
                                         busy = false
                                         app.notice(app.getString(R.string.wb_terminal_sign_in_failed), NoticeKind.WARN)
                                     } else {
-                                        val tab = app.ssh.openWb(target, user, replaceId = replaceId, access = catalog.terminalAccess(target), opener = {
-                                            fun eligible() = app.profiles.runtime(target.profile) === runtime &&
-                                                runtime.cloud === catalog && catalog.hasTerminalAccess(target)
-                                            if (!eligible() || !catalog.confirmTerminalController(target) || !eligible()) throw IOException("WB terminal unavailable")
-                                            val grant = catalog.openWeb(target.profile, target.serial, target.title, WbWebKind.SSH_TERMINAL)
-                                            if (!eligible()) throw IOException("WB terminal unavailable")
-                                            val session = WbTerminalTransport().open(grant, user, auth)
-                                            if (!eligible()) { session.close(); throw IOException("WB terminal unavailable") }
-                                            session
-                                        }, onFailure = { _, failure ->
-                                            if (failure is WbTerminalSignInFailure && typed == "") wbRefused += target to user
-                                            app.notice(app.getString(if (failure is WbTerminalSignInFailure) R.string.wb_terminal_sign_in_failed else R.string.wb_terminal_failed), NoticeKind.WARN)
-                                        }, onAdmitted = {
+                                        fun eligible() = app.profiles.runtime(target.profile) === runtime && catalog.hasTerminalAccess(target)
+                                        suspend fun grant(): WbWebTarget {
+                                            if (!eligible() || !catalog.confirmTerminalController(target) || !eligible()) throw IOException("WB SSH unavailable")
+                                            return catalog.openWeb(target.profile, target.serial, target.title, WbWebKind.SSH_TERMINAL)
+                                                .also { if (!eligible()) throw IOException("WB SSH unavailable") }
+                                        }
+                                        fun admitted() {
                                             wbRefused -= target to user
                                             app.appScope.launch(Dispatchers.IO) {
                                                 runCatching {
@@ -517,9 +556,37 @@ fun AppNav() {
                                                     app.notice(app.getString(R.string.wb_save_failed), NoticeKind.WARN)
                                                 }
                                             }
-                                        })
-                                        nav.navigate(Routes.terminal(tab.id)) {
-                                            popUpTo(if (wbFromTerminal) Routes.TERMINAL else Routes.WB_TERMINAL) { inclusive = true }
+                                        }
+                                        val access = catalog.terminalAccess(target)
+                                        if (openingFiles) {
+                                            var rememberOnce = true
+                                            val id = app.fileTargets.putWb(WbFilesTarget(
+                                                target.profile, target.organization, target.serial, target.title, user, access,
+                                                controller = target.controller,
+                                            ) {
+                                                val files = try {
+                                                    WbFilesTransport().open(grant(), user, auth)
+                                                } catch (failure: WbTerminalSignInFailure) {
+                                                    if (typed == "") wbRefused += target to user
+                                                    throw failure
+                                                }
+                                                if (!eligible()) { files.close(); throw IOException("WB Files unavailable") }
+                                                if (rememberOnce) { rememberOnce = false; admitted() }
+                                                files
+                                            })
+                                            nav.navigate(Routes.files(id)) { popUpTo(Routes.WB_TERMINAL) { inclusive = true } }
+                                        } else {
+                                            val tab = app.ssh.openWb(target, user, replaceId = replaceId, access = access, opener = {
+                                                val session = WbTerminalTransport().open(grant(), user, auth)
+                                                if (!eligible()) { session.close(); throw IOException("WB terminal unavailable") }
+                                                session
+                                            }, onFailure = { _, failure ->
+                                                if (failure is WbTerminalSignInFailure && typed == "") wbRefused += target to user
+                                                app.notice(app.getString(if (failure is WbTerminalSignInFailure) R.string.wb_terminal_sign_in_failed else R.string.wb_terminal_failed), NoticeKind.WARN)
+                                            }, onAdmitted = { admitted() })
+                                            nav.navigate(Routes.terminal(tab.id)) {
+                                                popUpTo(if (wbFromTerminal) Routes.TERMINAL else Routes.WB_TERMINAL) { inclusive = true }
+                                            }
                                         }
                                     }
                                 }
