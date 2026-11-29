@@ -152,6 +152,9 @@ internal class BufferGrid(emulator: TerminalEmulator) : TapGrid {
         return screen.getLineWrap(row)
     }
 
+    override fun style(row: Int, column: Int): Long =
+        screen.allocateFullLineIfNecessary(screen.externalToInternalRow(row)).getStyle(column)
+
     override fun isWideTail(row: Int, column: Int) = cellsOf(row)[column] == WIDE_TAIL
 
     override fun isBlank(row: Int, column: Int) = cellsOf(row)[column] == BLANK

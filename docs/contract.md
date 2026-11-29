@@ -604,6 +604,8 @@ else happens: no click for the program, no keyboard.
   tunnel ports.
 - Wrapped lines: a link the emulator wrapped at the margin is one link. Under tmux (no wrap mark: it draws each row itself) rows are
   joined when the link reaches the last column and the next row begins with address characters, except when that row starts a new URL.
+  At either kind of row boundary, a sentence following a period after a trailing slash stays separate when the period and sentence have
+  the same style, distinct from the link.
   A separately redrawn parenthesized Web address with an established host and path may also continue at the same indentation when the
   next row contains one address fragment and its closing parenthesis. A tap on either fragment and the visible-links list show the whole
   address, including across viewport edges, before anything opens; other ambiguous indentation is not joined.
