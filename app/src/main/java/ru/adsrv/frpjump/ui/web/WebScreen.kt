@@ -246,34 +246,43 @@ fun WebScreen(profile: String, device: String, localPort: Int, targetPort: Int, 
             onRendererGone = { rendererGone = true },
             onMainFrameError = { code, description, failed ->
                 goodPages.failed()
-                if (cloud != null) { cloudError = true; webView.visibility = View.INVISIBLE }
-                if (cloud == null && answersInPlainHttp(code, description, failed, localPort, sslErrorSeen || certBanner.refused || question != null)) notTls = true
+                if (cloud != null) {
+                    cloudError = true
+                    webView.visibility = View.INVISIBLE
+                }
+                if (cloud == null && answersInPlainHttp(code, description, failed, localPort, sslErrorSeen || certBanner.refused || question != null)) {
+                    notTls = true
+                }
             },
             onSslError = { handler, error ->
-                if (cloud != null) { handler.cancel(); cloudError = true; webView.visibility = View.INVISIBLE } else {
-                sslErrorSeen = true
-                val cert = error.certificate
-                val fingerprint = runCatching { cert?.x509Certificate?.encoded?.let(::certFingerprint) }.getOrNull()
-                val forTunnel = isTunnelUrl(error.url, localPort)
-                when (val check = certs?.check(device, targetPort, fingerprint, forTunnel) ?: CertCheck.Refused) {
-                    CertCheck.Trusted -> handler.proceed()
-                    CertCheck.Refused -> {
-                        handler.cancel()
-                        if (forTunnel) certBanner = certBanner.refusedNow()
-                    }
-                    else -> {
-                        val open = question
-                        val asked = if (open != null && open.fingerprint == fingerprint) {
-                            open
-                        } else {
-                            // Another certificate replaces the question: what waited on the old one is refused, not left hanging.
-                            open?.handlers?.forEach { it.cancel() }
-                            CertQuestion(checkNotNull(fingerprint), cert?.issuedTo?.cName?.takeIf { it.isNotBlank() }, check)
+                if (cloud != null) {
+                    handler.cancel()
+                    cloudError = true
+                    webView.visibility = View.INVISIBLE
+                } else {
+                    sslErrorSeen = true
+                    val cert = error.certificate
+                    val fingerprint = runCatching { cert?.x509Certificate?.encoded?.let(::certFingerprint) }.getOrNull()
+                    val forTunnel = isTunnelUrl(error.url, localPort)
+                    when (val check = certs?.check(device, targetPort, fingerprint, forTunnel) ?: CertCheck.Refused) {
+                        CertCheck.Trusted -> handler.proceed()
+                        CertCheck.Refused -> {
+                            handler.cancel()
+                            if (forTunnel) certBanner = certBanner.refusedNow()
                         }
-                        asked.handlers += handler
-                        question = asked
+                        else -> {
+                            val open = question
+                            val asked = if (open != null && open.fingerprint == fingerprint) {
+                                open
+                            } else {
+                                // Another certificate replaces the question: what waited on the old one is refused, not left hanging.
+                                open?.handlers?.forEach { it.cancel() }
+                                CertQuestion(checkNotNull(fingerprint), cert?.issuedTo?.cName?.takeIf { it.isNotBlank() }, check)
+                            }
+                            asked.handlers += handler
+                            question = asked
+                        }
                     }
-                }
                 }
             },
             onJsDialog = jsDialogs::show,
