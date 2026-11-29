@@ -163,6 +163,11 @@ cookies and local DOM storage between openings. The link stays out of
 navigation arguments, browser page memory and share actions. Back returns
 to the same organization. Cloud connections use no local port reservations.
 
+The Check SSH action opens the cloud provider's controller sign-in form and
+shows whether its WebSSH socket opened and the size of the first nonempty binary message.
+The probe receives only status and message length from the selected controller's
+main frame. It keeps no credentials, terminal contents or session identifiers.
+
 ### 2. Switching profiles
 
 - Devices shows one profile at a time. The FRP header offers the profile switcher, search, an online count and toggle, and Settings. The online count and filter use the profile's last known device state. Stale information remains identified. Tunnel management is on Tunnels.

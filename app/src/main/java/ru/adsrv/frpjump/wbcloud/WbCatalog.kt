@@ -50,8 +50,8 @@ class WbCatalog(private val session: WbSession, private val api: WbCloudApi) : D
 
     fun identity() = session.identity()
 
-    internal suspend fun webUrl(serial: String): String? = try {
-        session.request { api.webUrl(it, serial) }
+    internal suspend fun webUrl(serial: String, kind: WbWebKind = WbWebKind.HOME_UI): String? = try {
+        session.request { api.webUrl(it, serial, kind) }
     } catch (e: WbReauthenticationRequired) {
         lock.withLock { fail(e) }
         throw e

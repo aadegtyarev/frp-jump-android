@@ -32,6 +32,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import ru.adsrv.frpjump.wbcloud.WbWebTarget
+import ru.adsrv.frpjump.wbcloud.WbWebKind
 import ru.adsrv.frpjump.wbcloud.validWbWebUrl
 import android.webkit.WebStorage
 import android.webkit.WebView
@@ -145,7 +146,7 @@ private class CertQuestion(val fingerprint: String, val issuedTo: String?, val c
 fun WebScreen(profile: String, device: String, localPort: Int, targetPort: Int, https: Boolean, onBack: () -> Unit, cloud: WbWebTarget? = null) {
     val context = LocalContext.current
     val app = context.applicationContext as FrpJumpApp
-    if (cloud != null && !WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+    if (cloud != null && (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE) || (cloud.kind == WbWebKind.SSH_PROBE && !probeSupported()))) {
         BackHandler(onBack = onBack)
         Scaffold(topBar = { CompactTopBar(title = cloud.title, onBack = onBack, onClose = onBack) }) { padding ->
             Text(stringResource(R.string.wb_web_update_webview), modifier = Modifier.padding(padding).padding(16.dp))
@@ -156,6 +157,8 @@ fun WebScreen(profile: String, device: String, localPort: Int, targetPort: Int, 
     // Opened again in this run: where the owner was, not the root.
     val start = remember(profile, device, targetPort, localPort, root) { if (cloud != null) root else app.webPages.startFor(profile, device, targetPort, localPort, root) }
     // The tunnel went away under the page (or moved to another local port): a banner with Back instead of WebView's error page.
+    var probeConnected by remember { mutableStateOf(false) }
+    var probeBytes by remember { mutableStateOf<Int?>(null) }
     var cloudError by remember { mutableStateOf(false) }
     var tunnelGone by remember { mutableStateOf(false) }
     val certs = remember(profile) { app.profiles.runtime(profile)?.webCerts }
@@ -211,6 +214,14 @@ fun WebScreen(profile: String, device: String, localPort: Int, targetPort: Int, 
 
     DisposableEffect(webView) {
         val cloudProfile = cloud?.let { WebViewCompat.getProfile(webView) }
+        if (cloud?.kind == WbWebKind.SSH_PROBE) {
+            installSshProbe(webView, cloud) { event ->
+                if (!cloudError) when (event) {
+                    ProbeEvent.Connected -> probeConnected = true
+                    is ProbeEvent.Bytes -> if (probeConnected && probeBytes == null) probeBytes = event.count
+                }
+            }
+        }
         configure(
             webView, context, localPort, cloud = cloud,
             onPage = { pageUrl, event ->
@@ -218,7 +229,10 @@ fun WebScreen(profile: String, device: String, localPort: Int, targetPort: Int, 
                     PageEvent.FINISHED -> keep(goodPages.finished(pageUrl))
                     PageEvent.STARTED, PageEvent.HISTORY -> {
                         jsDialogs.onPage(event)
-                        if (event == PageEvent.STARTED) goodPages.started() else keep(goodPages.history(pageUrl))
+                        if (event == PageEvent.STARTED) {
+                            goodPages.started()
+                            if (cloud?.kind == WbWebKind.SSH_PROBE) { probeConnected = false; probeBytes = null }
+                        } else keep(goodPages.history(pageUrl))
                         if (pageUrl != url) {
                             sslErrorSeen = false
                             notTls = false
@@ -243,11 +257,12 @@ fun WebScreen(profile: String, device: String, localPort: Int, targetPort: Int, 
             },
             onTitle = { if (cloud == null) title = it.ifBlank { device } },
             onProgress = { progress = it },
-            onRendererGone = { rendererGone = true },
+            onRendererGone = { rendererGone = true; probeConnected = false; probeBytes = null },
             onMainFrameError = { code, description, failed ->
                 goodPages.failed()
                 if (cloud != null) {
                     cloudError = true
+                    probeConnected = false; probeBytes = null
                     webView.visibility = View.INVISIBLE
                 }
                 if (cloud == null && answersInPlainHttp(code, description, failed, localPort, sslErrorSeen || certBanner.refused || question != null)) {
@@ -258,6 +273,7 @@ fun WebScreen(profile: String, device: String, localPort: Int, targetPort: Int, 
                 if (cloud != null) {
                     handler.cancel()
                     cloudError = true
+                    probeConnected = false; probeBytes = null
                     webView.visibility = View.INVISIBLE
                 } else {
                     sslErrorSeen = true
@@ -476,6 +492,10 @@ fun WebScreen(profile: String, device: String, localPort: Int, targetPort: Int, 
         // The keyboard shrinks the page, so a field it would cover scrolls into view.
         Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
             Column(modifier = Modifier.fillMaxSize()) {
+                if (cloud?.kind == WbWebKind.SSH_PROBE && !cloudError) {
+                    val count = probeBytes
+                    Text(if (count != null) stringResource(R.string.wb_ssh_bytes, count) else stringResource(if (probeConnected) R.string.wb_ssh_connected else R.string.wb_ssh_waiting), modifier = Modifier.padding(16.dp))
+                }
                 if (cloudError) {
                     Text(stringResource(R.string.wb_web_failed), color = AppTheme.colors.error, modifier = Modifier.padding(16.dp))
                     TextButton(onClick = reload) { Text(stringResource(R.string.wb_retry)) }
@@ -621,7 +641,7 @@ internal fun configure(
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             val target = request.url.toString()
             if (cloud != null) {
-                val allowed = cloudWebAllowed(target, cloud.serial)
+                val allowed = cloudWebAllowed(target, cloud.serial, cloud.kind)
                 if (!allowed && request.isForMainFrame && request.isRedirect) {
                     view.stopLoading()
                     view.visibility = View.INVISIBLE
@@ -643,13 +663,13 @@ internal fun configure(
          */
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
             val target = request.url.toString()
-            if (cloud != null) return if (cloudWebAllowed(target, cloud.serial)) null else blockedWebResponse()
+            if (cloud != null) return if (cloudWebAllowed(target, cloud.serial, cloud.kind)) null else blockedWebResponse()
             if (!isLoopbackHttpUrl(target) || isTunnelUrl(target, tunnelPort)) return null
             return WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", emptyMap(), ByteArrayInputStream(ByteArray(0)))
         }
 
         private fun guardMainFrame(view: WebView, url: String): Boolean {
-            if (cloud == null || cloudWebAllowed(url, cloud.serial)) return false
+            if (cloud == null || cloudWebAllowed(url, cloud.serial, cloud.kind)) return false
             view.stopLoading()
             view.visibility = View.INVISIBLE
             onMainFrameError(0, "", "")
@@ -694,27 +714,32 @@ internal fun configure(
             filePathCallback: ValueCallback<Array<Uri>>,
             fileChooserParams: FileChooserParams,
         ): Boolean {
+            if (cloud?.kind == WbWebKind.SSH_PROBE) { filePathCallback.onReceiveValue(null); return true }
             onChooseFiles(filePathCallback, fileChooserParams)
             return true
         }
 
         override fun onJsAlert(view: WebView, url: String?, message: String?, result: JsResult): Boolean {
+            if (cloud?.kind == WbWebKind.SSH_PROBE) { result.confirm(); return true }
             onJsDialog(JsRequest(JsKind.ALERT, cloudMessage(message, cloud), null, jsOrigin(url), result.asAnswer()))
             return true
         }
 
         override fun onJsConfirm(view: WebView, url: String?, message: String?, result: JsResult): Boolean {
+            if (cloud?.kind == WbWebKind.SSH_PROBE) { result.cancel(); return true }
             onJsDialog(JsRequest(JsKind.CONFIRM, cloudMessage(message, cloud), null, jsOrigin(url), result.asAnswer()))
             return true
         }
 
         override fun onJsPrompt(view: WebView, url: String?, message: String?, defaultValue: String?, result: JsPromptResult): Boolean {
+            if (cloud?.kind == WbWebKind.SSH_PROBE) { result.cancel(); return true }
             onJsDialog(JsRequest(JsKind.PROMPT, cloudMessage(message, cloud), defaultValue?.let { cloudMessage(it, cloud) }, jsOrigin(url), result.asAnswer()))
             return true
         }
 
         /** Not WebView's own question window: it would sit over the lock screen. */
         override fun onJsBeforeUnload(view: WebView, url: String?, message: String?, result: JsResult): Boolean {
+            if (cloud?.kind == WbWebKind.SSH_PROBE) { result.confirm(); return true }
             onJsDialog(JsRequest(JsKind.BEFORE_UNLOAD, cloudMessage(message, cloud), null, jsOrigin(url), result.asAnswer()))
             return true
         }
@@ -841,7 +866,7 @@ private fun useHttp(context: Context, profile: String, device: String, port: Int
     return flagged.isNotEmpty()
 }
 
-internal fun cloudWebAllowed(value: String, serial: String): Boolean = validWbWebUrl(serial, value)
+internal fun cloudWebAllowed(value: String, serial: String, kind: WbWebKind = WbWebKind.HOME_UI): Boolean = validWbWebUrl(serial, value, kind)
 
 
 

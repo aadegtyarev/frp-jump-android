@@ -22,6 +22,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import ru.adsrv.frpjump.wbcloud.WbWebTarget
+import ru.adsrv.frpjump.wbcloud.WbWebKind
+import ru.adsrv.frpjump.ui.web.probeSupported
 import ru.adsrv.frpjump.wbcloud.openWeb
 import androidx.compose.foundation.border
 import androidx.compose.runtime.*
@@ -62,7 +64,12 @@ internal fun WbDevicesScreen(vm: DevicesViewModel, profileId: String, catalog: W
     val currentOnWeb by rememberUpdatedState(onWeb)
     val failed = stringResource(R.string.wb_web_failed)
     val retry = stringResource(R.string.wb_retry)
-    fun openWeb(row: DeviceRow) {
+    val updateWebView = stringResource(R.string.wb_web_update_webview)
+    fun openWeb(row: DeviceRow, kind: WbWebKind) {
+        if (kind == WbWebKind.SSH_PROBE && !probeSupported()) {
+            scope.launch { snackbar.showSnackbar(updateWebView) }
+            return
+        }
         if (webLoading != null) return
         cancelWeb()
         snackbar.currentSnackbarData?.dismiss()
@@ -75,7 +82,7 @@ internal fun WbDevicesScreen(vm: DevicesViewModel, profileId: String, catalog: W
                             it.name == row.name && it.serialNumber == serial && it.online && !it.stale
                         }) break
                     webLoading = row.name
-                    val target = try { catalog.openWeb(profileId, serial, row.label?.takeIf { it.isNotBlank() } ?: serial) }
+                    val target = try { catalog.openWeb(profileId, serial, row.label?.takeIf { it.isNotBlank() } ?: serial, kind) }
                         catch (e: CancellationException) { throw e }
                         catch (_: Exception) { null }
                     webLoading = null
@@ -105,7 +112,7 @@ internal fun WbDevicesScreen(vm: DevicesViewModel, profileId: String, catalog: W
         onMore = { paging = scope.launch { catalog.more() } },
         onFilter = { vm.loadCloudFiltered(catalog) }, onSignIn = { signingIn = true },
         onFavorite = { id -> if (state.profile == profileId) vm.toggleFavorite(profileId, id) { error -> if (error != null) scope.launch { snackbar.showSnackbar(error) } } },
-        snackbar = snackbar, webLoading = webLoading, onWeb = ::openWeb, onCancelWeb = ::cancelWeb,
+        snackbar = snackbar, webLoading = webLoading, onWeb = { openWeb(it, WbWebKind.HOME_UI) }, onSshProbe = { openWeb(it, WbWebKind.SSH_PROBE) }, onCancelWeb = ::cancelWeb,
         onAsk = onAsk?.let { ask -> { row -> if (state.profile == profileId) ask(profileId, row) } })
 }
 
@@ -116,7 +123,7 @@ internal fun WbDevicesContent(view: WbCatalogView, state: DevicesUiState, curren
     onSelect: (ru.adsrv.frpjump.wbcloud.WbOrganization?) -> Unit,
     onRefresh: () -> Unit, onMore: () -> Unit, onFilter: suspend () -> Unit, onSignIn: () -> Unit,
     onFavorite: (String) -> Unit, onAsk: ((DeviceRow) -> Unit)? = null, snackbar: SnackbarHostState = remember { SnackbarHostState() },
-    webLoading: String? = null, onWeb: ((DeviceRow) -> Unit)? = null, onCancelWeb: () -> Unit = {}) {
+    webLoading: String? = null, onWeb: ((DeviceRow) -> Unit)? = null, onSshProbe: ((DeviceRow) -> Unit)? = null, onCancelWeb: () -> Unit = {}) {
     var query by rememberSaveable(view.selected?.id) { mutableStateOf("") }
     var online by rememberSaveable(view.selected?.id) { mutableStateOf(false) }
     var searching by rememberSaveable(view.selected?.id) { mutableStateOf(false) }
@@ -173,7 +180,7 @@ internal fun WbDevicesContent(view: WbCatalogView, state: DevicesUiState, curren
             } else {
                 DeviceRows(state.copy(devices = view.controllers, refreshing = view.loading), query, online, { online = false }, open,
                     onPull = onRefresh, onOpen = null, onEdit = { _, _ -> },
-                    onFavorite = onFavorite, onAsk = onAsk, webLoading = webLoading, onWeb = onWeb, onCancelWeb = onCancelWeb,
+                    onFavorite = onFavorite, onAsk = onAsk, webLoading = webLoading, onWeb = onWeb, onSshProbe = onSshProbe, onCancelWeb = onCancelWeb,
                     onMore = if (view.nextPage != null && !view.loading && view.error == null && query.isBlank() && !online) onMore else null)
             }
         }
