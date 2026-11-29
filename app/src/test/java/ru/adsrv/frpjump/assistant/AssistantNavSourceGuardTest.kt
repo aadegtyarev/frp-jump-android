@@ -60,10 +60,10 @@ class AssistantNavSourceGuardTest {
         val open = settingsNav.substring(settingsNav.indexOf("fun NavHostController.openSettings"))
         assertTrue(open.contains("navigate(Routes.SETTINGS"))
         assertFalse(block("composable(Routes.SETTINGS)", "internal fun").contains("TabFrame("))
-        // Routes.of( is used by goToTab alone.
-        assertEquals(1, main.sumOf { Regex("Routes\\.of\\(").findAll(it.readText()).count() })
+        // Only goToTab navigates using the tab-to-route mapping.
+        assertEquals(1, main.sumOf { Regex("navigate\\(Routes\\.of\\(").findAll(it.readText()).count() })
         val goToTab = block("fun NavHostController.goToTab", "\n}\n")
-        assertTrue(goToTab.contains("Routes.of(")); assertTrue(goToTab.contains("popUpTo(Routes.DEVICES)"))
+        assertTrue(goToTab.contains("navigate(Routes.of(")); assertTrue(goToTab.contains("popUpTo(Routes.DEVICES)"))
         assertTrue(block("fun NavHostController.replaceAll", "\n}\n").contains("popUpTo(graph.id) { inclusive = true }"))
         // The chat and its provider screen are not section screens.
         assertFalse(block("composable(Routes.CHAT)", "composable(Routes.PROVIDER)").contains("TabFrame("))

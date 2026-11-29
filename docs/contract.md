@@ -20,6 +20,8 @@ universal UI rules. Users consume these through Devices, Tunnels, Sessions,
 Settings and the foreground notification. The bottom navigation lists Devices, Tunnels and Sessions; while the
 [assistant](#optional-llm-assistant) is on it adds a fourth item, "Assistant" / «Помощник». Settings is not a section of it: a gear
 (⚙, "Settings" / «Настройки») at the end of each of the Devices, Tunnels and Sessions headers opens it over that section (scenario 9).
+On ordinary launch after the profile gate, the app restores the last shown main tab (Devices, Tunnels or Sessions), defaulting to Devices for a fresh or unrecognized preference. Back to Devices also remembers it; Settings, Assistant, Terminal, Files and other destinations do not change the remembered tab. Enrollment, removed-profile and storage-recovery screens take priority, and notification destinations still open as requested. A restored Tunnels tab has its default scope; Back from restored Tunnels or Sessions returns to Devices. Only the tab choice is persisted.
+
 Profile runtimes own each profile's
 server/session work; the application owns shared ports, sessions, settings and
 pending Undo actions. Screens are not the lifetime owners of running tunnels.
