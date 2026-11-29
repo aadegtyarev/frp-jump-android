@@ -44,6 +44,60 @@ class WbCloudTest {
         catch (e: WbHttpException) { assertFalse(e.needsSecondFactor) }
     }
 
+    @Test fun signInMatchesProviderRequestAndVerifiesIdentity() = runBlocking {
+        val requests = mutableListOf<Request>()
+        val bodies = mutableListOf<String>()
+        val api = makeApi { request ->
+            requests += request
+            request.body?.let { body -> bodies += okio.Buffer().also { body.writeTo(it) }.readUtf8() }
+            if (request.url.encodedPath.endsWith("/token/")) 200 to """{"access":"a","refresh":"r"}"""
+            else 200 to """{"id":"user-id","email":"person@example.invalid"}"""
+        }
+        val (identity, _) = api.verifySignIn(" Person@Example.Invalid ", "password", null)
+        assertEquals("user-id", identity.userId)
+        assertEquals("""{"email":"person@example.invalid","password":"password","totpCode":"","recoveryCode":""}""", bodies.single())
+        assertEquals("Token a", requests.last().header("Authorization"))
+    }
+
+    @Test fun signInFailuresIdentifyTheirStageWithoutResponseDetails() = runBlocking {
+        suspend fun checkReason(expected: WbSignInReason, handler: (Request) -> Pair<Int, String>) {
+            try { makeApi(handler).verifySignIn("a@example.invalid", "secret", null); fail() }
+            catch (e: WbSignInFailure) {
+                assertEquals(expected, e.reason)
+                assertFalse(e.toString().contains("canary"))
+            }
+        }
+        checkReason(WbSignInReason.REJECTED) { 401 to """{"detail":"canary"}""" }
+        checkReason(WbSignInReason.SECOND_FACTOR) { 400 to """{"nonFieldErrors":["canary"]}""" }
+        checkReason(WbSignInReason.SECOND_FACTOR) { 401 to """{"nonFieldErrors":["canary"]}""" }
+        checkReason(WbSignInReason.SERVICE) { 500 to """{"nonFieldErrors":["canary"]}""" }
+        checkReason(WbSignInReason.REJECTED) { 400 to """{"password":["canary"]}""" }
+        checkReason(WbSignInReason.SERVICE) { 400 to "canary" }
+        checkReason(WbSignInReason.SERVICE) { 403 to "canary" }
+        checkReason(WbSignInReason.SERVICE) { 500 to "canary" }
+        checkReason(WbSignInReason.SERVICE) { 200 to "canary" }
+        checkReason(WbSignInReason.ACCOUNT) { request ->
+            if (request.url.encodedPath.endsWith("/token/")) 200 to """{"access":"a","refresh":"r"}""" else 401 to "canary"
+        }
+        checkReason(WbSignInReason.OFFLINE) { throw java.io.IOException("canary") }
+    }
+
+    @Test fun reauthenticationReportsStorageFailureAfterVerifiedAccount() = runBlocking {
+        val storage = Memory()
+        val api = makeApi { request ->
+            if (request.url.encodedPath.endsWith("/token/")) 200 to """{"access":"a","refresh":"r"}"""
+            else 200 to """{"id":"one","email":"a@example.invalid"}"""
+        }
+        val failingBox = object : SecretBox {
+            override fun seal(plain: String): String = error("canary")
+            override fun open(sealed: String) = sealed
+            override fun destroy() = Unit
+        }
+        WbSession(storage, Box(), api).saveInitial(WbIdentity("one", "a@example.invalid"), WbTokens("old", "old"))
+        try { WbSession(storage, failingBox, api).signIn("a@example.invalid", "secret"); fail() }
+        catch (e: WbSignInFailure) { assertEquals(WbSignInReason.ACTIVATION, e.reason); assertFalse(e.toString().contains("canary")) }
+    }
+
     @Test fun expiredAccessRenewsAndPersistsRotatedTokens() = runBlocking {
         val storage = Memory()
         val calls = mutableListOf<String>()

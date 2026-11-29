@@ -7,6 +7,8 @@ import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.*
 import androidx.compose.ui.test.*
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -21,7 +23,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import ru.adsrv.frpjump.R
 import ru.adsrv.frpjump.ui.FrpJumpTheme
-import ru.adsrv.frpjump.wbcloud.WbHttpException
+import ru.adsrv.frpjump.wbcloud.WbSignInFailure
+import ru.adsrv.frpjump.wbcloud.WbSignInReason
 
 @RunWith(AndroidJUnit4::class)
 class WbCloudEntryUiTest {
@@ -50,7 +53,7 @@ class WbCloudEntryUiTest {
             FrpJumpTheme(mode = ru.adsrv.frpjump.settings.ThemeMode.DARK) {
                 if (cloud) WbSignIn(onBack = { cloud = false }, onDone = { done.incrementAndGet() }, authenticate = { email, password, code ->
                     calls.add(Triple(email, password, code))
-                    if (code == null) throw WbHttpException(400, true)
+                    if (code == null) throw WbSignInFailure(WbSignInReason.SECOND_FACTOR)
                 }) else ProviderChoice(onFrp = {}, onCloud = { cloud = true }, onBack = {})
             }
         }
@@ -75,6 +78,21 @@ class WbCloudEntryUiTest {
             Triple("person@example.invalid", "synthetic-password", null),
             Triple("person@example.invalid", "synthetic-password", "123456"),
         ), calls)
+    }
+
+    @Test fun populatedSignInShowsServiceError() {
+        compose.setContent {
+            FrpJumpTheme(mode = ru.adsrv.frpjump.settings.ThemeMode.DARK) {
+                WbSignIn(onBack = {}, onDone = {}, authenticate = { _, _, _ ->
+                    throw WbSignInFailure(WbSignInReason.SERVICE)
+                })
+            }
+        }
+        compose.onNodeWithText(text(R.string.wb_email)).performSemanticsAction(SemanticsActions.OnAutofillText) { it(AnnotatedString("person@example.invalid")) }
+        compose.onNodeWithText(text(R.string.wb_password)).performSemanticsAction(SemanticsActions.OnAutofillText) { it(AnnotatedString("synthetic-password")) }
+        compose.onNodeWithText(text(R.string.wb_sign_in)).performClick()
+        compose.onNodeWithText(text(R.string.wb_service_failed)).assertIsDisplayed()
+        capture("wb-login-error")
     }
 
     @Test fun leavingHeldLoginCancelsIt() {

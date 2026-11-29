@@ -1701,6 +1701,9 @@
     <string name="wb_code">Code</string>
     <string name="wb_wrong_account">Sign in to the same account.</string>
     <string name="wb_offline">Cannot reach WB Cloud. Try again.</string>
+    <string name="wb_service_failed">WB Cloud could not complete sign-in. Try again.</string>
+    <string name="wb_account_failed">Signed in, but could not confirm the WB Cloud account. Try again.</string>
+    <string name="wb_activation_failed">Signed in, but could not activate the profile on this device.</string>
     <string name="wb_login_failed">Sign-in failed. Check your details and try again.</string>
     <string name="wb_frp_description">Connect with an invitation</string>
     <string name="wb_cloud_description">Devices in your cloud account</string>
