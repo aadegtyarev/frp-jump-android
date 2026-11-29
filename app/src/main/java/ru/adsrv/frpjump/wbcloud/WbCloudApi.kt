@@ -1,5 +1,6 @@
 package ru.adsrv.frpjump.wbcloud
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.JsonArray
@@ -22,7 +23,7 @@ data class WbTokens(val access: String, val refresh: String) {
 }
 
 @Serializable
-private data class LoginRequest(val email: String, val password: String, val totpCode: String? = null, val recoveryCode: String? = null)
+private data class LoginRequest(val email: String, val password: String, val totpCode: String, val recoveryCode: String)
 @Serializable
 private data class RefreshRequest(val refresh: String)
 @Serializable
@@ -37,7 +38,10 @@ data class WbController(val id: String, val serialNumber: String, val descriptio
 data class WbControllerPage(val count: Int, val next: String? = null, val results: List<WbController>)
 
 /** Status only: neither server responses nor credentials enter UI or assistant errors. */
-class WbHttpException(val status: Int, val needsSecondFactor: Boolean = false) : Exception("WB Cloud HTTP $status")
+class WbHttpException(val status: Int, val needsSecondFactor: Boolean = false, val validationError: Boolean = false) : Exception("WB Cloud HTTP $status")
+
+enum class WbSignInReason { SECOND_FACTOR, REJECTED, OFFLINE, SERVICE, ACCOUNT, ACTIVATION }
+class WbSignInFailure(val reason: WbSignInReason) : Exception("WB Cloud sign-in: $reason")
 
 /** All endpoints are constructed from one fixed origin; redirects are never followed. */
 class WbCloudApi internal constructor(
@@ -53,8 +57,24 @@ class WbCloudApi internal constructor(
 
     suspend fun login(email: String, password: String, code: String?): WbTokens {
         val value = code?.trim()?.takeIf { it.isNotEmpty() }
-        val body = LoginRequest(email.trim(), password, value?.takeIf { it.length == 6 }, value?.takeIf { it.length != 6 })
+        val body = LoginRequest(email.trim().lowercase(), password, value?.takeIf { it.length == 6 }.orEmpty(), value?.takeIf { it.length != 6 }.orEmpty())
         return WireJson.decodeFromString(call(request("auth", "token").post(WireJson.encodeToString(body).toRequestBody(JSON)).build(), login = true))
+    }
+
+    suspend fun verifySignIn(email: String, password: String, code: String?): Pair<WbIdentity, WbTokens> {
+        val tokens = try {
+            login(email, password, code).also { require(it.access.isNotBlank() && it.refresh.isNotBlank()) }
+        } catch (e: CancellationException) { throw e }
+        catch (e: WbHttpException) {
+            throw WbSignInFailure(if (e.needsSecondFactor && e.status in 400..499) WbSignInReason.SECOND_FACTOR
+                else if (e.status == 401 || (e.status == 400 && e.validationError)) WbSignInReason.REJECTED else WbSignInReason.SERVICE)
+        } catch (e: IOException) { throw WbSignInFailure(WbSignInReason.OFFLINE) }
+        catch (e: Exception) { throw WbSignInFailure(WbSignInReason.SERVICE) }
+        val user = try {
+            user(tokens.access).also { require(it.id.isNotBlank() && it.email.isNotBlank()) }
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { throw WbSignInFailure(WbSignInReason.ACCOUNT) }
+        return WbIdentity(user.id, user.email) to tokens
     }
 
     suspend fun refresh(refresh: String): WbTokens {
@@ -89,7 +109,12 @@ class WbCloudApi internal constructor(
                     val needsSecondFactor = login && runCatching {
                         (WireJson.parseToJsonElement(body).jsonObject["nonFieldErrors"] as? JsonArray)?.isNotEmpty() == true
                     }.getOrDefault(false)
-                    throw WbHttpException(it.code, needsSecondFactor)
+                    val validationError = login && it.code == 400 && runCatching {
+                        val fields = WireJson.parseToJsonElement(body).jsonObject
+                        listOf("email", "password", "totpCode", "recoveryCode", "nonFieldErrors")
+                            .any { key -> (fields[key] as? JsonArray)?.isNotEmpty() == true }
+                    }.getOrDefault(false)
+                    throw WbHttpException(it.code, needsSecondFactor, validationError)
                 }
                 body
             }

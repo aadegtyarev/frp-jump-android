@@ -140,6 +140,8 @@ existing Android Keystore-backed secret box with the profile's own key.
 Token renewal is serialized per profile and saves the new token pair before
 it is used. Reauthentication preserves the saved account identity. Cancel before
 local activation or a failed activation leaves the current profile selected.
+Sign-in feedback distinguishes rejected credentials, service errors, account
+verification and local activation failures without displaying provider responses.
 
 Devices starts with the available organizations. Opening an organization
 loads its controller list in pages. Back returns to the organization list.

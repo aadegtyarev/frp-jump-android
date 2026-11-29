@@ -1754,6 +1754,9 @@
     <string name="wb_code">Код</string>
     <string name="wb_wrong_account">Войдите в тот же аккаунт.</string>
     <string name="wb_offline">Не удалось связаться с WB Cloud. Повторите попытку.</string>
+    <string name="wb_service_failed">Не удалось завершить вход в WB Cloud. Повторите попытку.</string>
+    <string name="wb_account_failed">Вход выполнен, но не удалось подтвердить аккаунт WB Cloud. Повторите попытку.</string>
+    <string name="wb_activation_failed">Вход выполнен, но не удалось активировать профиль на этом устройстве.</string>
     <string name="wb_login_failed">Не удалось войти. Проверьте данные и повторите попытку.</string>
     <string name="wb_frp_description">Подключение по приглашению</string>
     <string name="wb_cloud_description">Устройства облачного аккаунта</string>

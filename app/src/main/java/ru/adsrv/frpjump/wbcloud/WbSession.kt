@@ -1,5 +1,6 @@
 package ru.adsrv.frpjump.wbcloud
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.ensureActive
@@ -53,13 +54,12 @@ class WbSession(private val storage: TextStorage, private val box: SecretBox, pr
 
     suspend fun signIn(email: String, password: String, code: String? = null): WbIdentity = withContext(Dispatchers.IO) { mutex.withLock {
         check(!closed)
-        val old = identity() ?: throw WbReauthenticationRequired()
-        val tokens = api.login(email, password, code)
-        val user = api.user(tokens.access)
-        val identity = WbIdentity(user.id, user.email)
+        val old = try { identity() } catch (e: CancellationException) { throw e } catch (e: Exception) { throw WbSignInFailure(WbSignInReason.ACTIVATION) }
+            ?: throw WbReauthenticationRequired()
+        val (identity, tokens) = api.verifySignIn(email, password, code)
         if (old.userId != identity.userId) throw WbWrongAccount()
         coroutineContext.ensureActive()
-        save(identity, tokens)
+        try { save(identity, tokens) } catch (e: CancellationException) { throw e } catch (e: Exception) { throw WbSignInFailure(WbSignInReason.ACTIVATION) }
         identity
     } }
 

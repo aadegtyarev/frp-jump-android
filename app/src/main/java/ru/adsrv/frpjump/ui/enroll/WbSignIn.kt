@@ -3,6 +3,11 @@ package ru.adsrv.frpjump.ui.enroll
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.LocalAutofillHighlightColor
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.autofill.ContentType
+import androidx.compose.ui.semantics.contentType
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -43,7 +48,7 @@ fun WbSignIn(onBack: () -> Unit, onDone: () -> Unit, reauthenticate: WbCatalog? 
     DisposableEffect(Unit) { onDispose { work?.cancel() } }
     BackHandler { back() }
     FormScreen(title = if (secondFactor) stringResource(R.string.wb_confirm_title) else "WB Cloud", action = stringResource(if (secondFactor) R.string.wb_confirm else R.string.wb_sign_in), busy = busy,
-        onBack = if (committing) null else back, actionEnabled = !busy && email.isNotBlank() && password.isNotEmpty() && (!secondFactor || code.isNotBlank()),
+        onBack = if (committing) null else back, error = error?.let { stringResource(it) }, actionEnabled = !busy && email.isNotBlank() && password.isNotEmpty() && (!secondFactor || code.isNotBlank()),
         onAction = {
             busy = true
             error = null
@@ -54,9 +59,8 @@ fun WbSignIn(onBack: () -> Unit, onDone: () -> Unit, reauthenticate: WbCatalog? 
                         activate
                     } else if (reauthenticate == null) {
                         val api = WbCloudApi()
-                        val tokens = api.login(email, password, code.takeIf { secondFactor })
-                        val user = api.user(tokens.access)
-                        val commitAction: suspend () -> Unit = { app.profiles.enrollCloud(WbIdentity(user.id, user.email), tokens); Unit }
+                        val (identity, tokens) = api.verifySignIn(email, password, code.takeIf { secondFactor })
+                        val commitAction: suspend () -> Unit = { app.profiles.enrollCloud(identity, tokens); Unit }
                         commitAction
                     } else {
                         reauthenticate.signIn(email, password, code.takeIf { secondFactor })
@@ -65,31 +69,39 @@ fun WbSignIn(onBack: () -> Unit, onDone: () -> Unit, reauthenticate: WbCatalog? 
                     if (commit != null) {
                         coroutineContext.ensureActive()
                         committing = true
-                        commit()
+                        try { commit() } catch (e: CancellationException) { throw e }
+                        catch (e: Exception) { throw WbSignInFailure(WbSignInReason.ACTIVATION) }
                     }
                     password = ""; code = ""
                     onDone()
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) {
-                    if (e is WbHttpException && e.needsSecondFactor && !secondFactor) secondFactor = true
+                    if (e is WbSignInFailure && e.reason == WbSignInReason.SECOND_FACTOR && !secondFactor) secondFactor = true
                     else error = when (e) {
                         is WbWrongAccount -> R.string.wb_wrong_account
-                        is java.io.IOException -> R.string.wb_offline
-                        else -> R.string.wb_login_failed
+                        is WbSignInFailure -> when (e.reason) {
+                            WbSignInReason.SECOND_FACTOR, WbSignInReason.REJECTED -> R.string.wb_login_failed
+                            WbSignInReason.OFFLINE -> R.string.wb_offline
+                            WbSignInReason.SERVICE -> R.string.wb_service_failed
+                            WbSignInReason.ACCOUNT -> R.string.wb_account_failed
+                            WbSignInReason.ACTIVATION -> R.string.wb_activation_failed
+                        }
+                        else -> R.string.wb_service_failed
                     }
                 } finally { committing = false; busy = false }
             }
         }) {
-        FormCard(title = null) {
-            if (!secondFactor) {
-                OutlinedTextField(email, { email = it }, label = { Text(stringResource(R.string.wb_email)) },
-                    singleLine = true, enabled = !busy, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, autoCorrectEnabled = false), modifier = Modifier.fillMaxWidth())
-                SecretField(password, { password = it }, stringResource(R.string.wb_password), noPersonalizedLearning = true, enabled = !busy, modifier = Modifier.fillMaxWidth())
-            } else {
-                Text(stringResource(R.string.wb_second_factor))
-                SecretField(code, { code = it }, stringResource(R.string.wb_code), noPersonalizedLearning = true, enabled = !busy, modifier = Modifier.fillMaxWidth())
+        CompositionLocalProvider(LocalAutofillHighlightColor provides Color.Transparent) {
+            FormCard(title = null) {
+                if (!secondFactor) {
+                    OutlinedTextField(email, { email = it }, label = { Text(stringResource(R.string.wb_email)) },
+                        singleLine = true, enabled = !busy, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, autoCorrectEnabled = false), modifier = Modifier.fillMaxWidth().semantics { contentType = ContentType.EmailAddress })
+                    SecretField(password, { password = it }, stringResource(R.string.wb_password), contentType = ContentType.Password, noPersonalizedLearning = true, enabled = !busy, modifier = Modifier.fillMaxWidth())
+                } else {
+                    Text(stringResource(R.string.wb_second_factor))
+                    SecretField(code, { code = it }, stringResource(R.string.wb_code), noPersonalizedLearning = true, enabled = !busy, modifier = Modifier.fillMaxWidth())
+                }
             }
-            error?.let { Text(stringResource(it)) }
         }
     }
 }
