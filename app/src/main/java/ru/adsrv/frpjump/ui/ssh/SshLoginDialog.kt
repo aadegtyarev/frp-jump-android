@@ -52,8 +52,9 @@ fun SshLoginDialog(
     note: String? = null,
     problem: String? = null,
     confirmLabel: String? = null,
+    ephemeral: Boolean = false,
 ) {
-    var user by rememberSaveable { mutableStateOf(initial.user) }
+    var user by if (ephemeral) remember { mutableStateOf(initial.user) } else rememberSaveable { mutableStateOf(initial.user) }
     var method by rememberSaveable { mutableStateOf(if (passwordOnly) SshAuthMethod.PASSWORD else initial.method) }
     var password by remember { mutableStateOf("") }
     val remembered = method == SshAuthMethod.PASSWORD && hasRememberedPassword(user)
@@ -67,8 +68,8 @@ fun SshLoginDialog(
     // A password typed (or filled in) and sent: the password manager may offer to save it.
     // The dialog closes on Connect, before the login is tried; nothing else to offer then.
     val connect = {
-        if (method == SshAuthMethod.PASSWORD && password.isNotEmpty()) autofill?.commit() else autofill?.cancel()
-        onConnect(user, method, password, remember)
+        if (!ephemeral && method == SshAuthMethod.PASSWORD && password.isNotEmpty()) autofill?.commit() else autofill?.cancel()
+        onConnect(user, method, password, if (ephemeral) false else remember)
     }
     val dismiss = {
         autofill?.cancel()
@@ -85,7 +86,7 @@ fun SshLoginDialog(
                     value = user,
                     onValueChange = { user = it.trim() },
                     keyboard = KeyboardType.Ascii,
-                    contentType = ContentType.Username,
+                    contentType = if (ephemeral) null else ContentType.Username,
                 )
                 if (!passwordOnly) {
                     Segmented(
@@ -109,7 +110,8 @@ fun SshLoginDialog(
                         stringResource(R.string.ssh_method_password),
                         saved = stringResource(R.string.ssh_password_saved).takeIf { remembered },
                         savedSpoken = stringResource(R.string.ssh_password_saved_spoken, stringResource(R.string.ssh_method_password)),
-                        contentType = ContentType.Password,
+                        contentType = if (ephemeral) null else ContentType.Password,
+                        noPersonalizedLearning = ephemeral,
                     )
                     if (!passwordOnly) {
                         Row(verticalAlignment = Alignment.CenterVertically) {

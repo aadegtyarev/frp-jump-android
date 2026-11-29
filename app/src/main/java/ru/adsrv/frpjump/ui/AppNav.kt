@@ -44,6 +44,7 @@ import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import ru.adsrv.frpjump.tunnel.SessionKind
 import ru.adsrv.frpjump.ssh.SshState
@@ -84,6 +85,9 @@ import ru.adsrv.frpjump.ui.ssh.KeyLoginFlow
 import ru.adsrv.frpjump.ui.ssh.TerminalScreen
 import ru.adsrv.frpjump.ui.web.WebScreen
 import java.io.IOException
+import ru.adsrv.frpjump.wbcloud.openWeb
+import ru.adsrv.frpjump.wbcloud.WbWebKind
+import ru.adsrv.frpjump.wbcloud.WbTerminalTransport
 
 internal object Routes {
     const val LOADING = "loading"
@@ -100,6 +104,7 @@ internal object Routes {
     const val STORAGE = "storage"
     const val REMOVED = "removed"
     const val WB_WEB = "wb-web"
+    const val WB_TERMINAL = "wb-terminal"
     const val WEB = "web/{profile}/{name}/{port}/{target}/{https}"
     const val TERMINAL = "terminal/{id}?ref={ref}"
     const val ASSISTANT_TUNNEL = "assistant-tunnel/{profile}/{connection}/{device}/{port}/{kind}/{https}"
@@ -129,6 +134,7 @@ fun AppNav() {
     val app = LocalContext.current.applicationContext as FrpJumpApp
     val nav = rememberNavController()
     var wbWebTarget by remember { mutableStateOf<ru.adsrv.frpjump.wbcloud.WbWebTarget?>(null) }
+    var wbTerminalTarget by remember { mutableStateOf<ru.adsrv.frpjump.wbcloud.WbTerminalTarget?>(null) }
     val tabs = remember { MainTabMemory(app.getSharedPreferences("main_tab", Context.MODE_PRIVATE)) }
     RememberMainTab(nav, tabs)
     val removed by app.currentProfileRemoved.collectAsStateWithLifecycle(false)
@@ -141,20 +147,25 @@ fun AppNav() {
             nav.replaceAll(Routes.REMOVED)
         }
     }
+    val currentEntry by nav.currentBackStackEntryAsState()
+    val cloudTerminalOpen = currentEntry?.destination?.route == Routes.WB_TERMINAL
     // The assistant notification's tap (set in-process by its trampoline): the chat, once. The app lock has shown first, as for any launch.
     val openChat by app.openAssistantRequest.collectAsStateWithLifecycle()
-    LaunchedEffect(openChat) {
-        if (!openChat) return@LaunchedEffect
+    LaunchedEffect(openChat, cloudTerminalOpen) {
+        if (!openChat || cloudTerminalOpen) return@LaunchedEffect
         val route = tabs.awaitDestination(nav)
+        if (route == Routes.WB_TERMINAL) return@LaunchedEffect
         app.openAssistantRequest.value = false
         if (!notificationRouteAllowed(route) || !app.settings.assistantAvailability.enabled) return@LaunchedEffect
         nav.openAssistant()
     }
     // "The assistant needs your input": its notification's Open (set in-process by its trampoline) opens that session as a tab, once.
     val showSession by app.showSessionRequest.collectAsStateWithLifecycle()
-    LaunchedEffect(showSession) {
+    LaunchedEffect(showSession, cloudTerminalOpen) {
+        if (cloudTerminalOpen) return@LaunchedEffect
         val id = showSession ?: return@LaunchedEffect
         val route = tabs.awaitDestination(nav)
+        if (route == Routes.WB_TERMINAL) return@LaunchedEffect
         app.showSessionRequest.value = null
         if (!notificationRouteAllowed(route)) return@LaunchedEffect
         app.assistantSessions.show(id)?.let { nav.navigate(Routes.terminal(it.id)) }
@@ -305,6 +316,12 @@ fun AppNav() {
                             wbWebTarget = target; nav.navigate(Routes.WB_WEB)
                         }
                     },
+                    onCloudTerminal = { target ->
+                        if (nav.currentDestination?.route == Routes.DEVICES && app.profiles.state.value.index.current == target.profile) {
+                            wbTerminalTarget = target
+                            nav.navigate(Routes.WB_TERMINAL)
+                        }
+                    },
                     onAskAssistant = if (assistantEnabledNow(app)) ({ profile, device ->
                         val name = ru.adsrv.frpjump.ui.connections.profileLabel(profile, profiles.associate { it.id to it.name })
                         nav.askAttachment(app, ru.adsrv.frpjump.assistant.chat.ChatAttachment("device", "${device.name}${device.label?.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()} · $name".take(256), profileId = profile, device = device.name))
@@ -405,6 +422,30 @@ fun AppNav() {
         composable(Routes.MQTT) { entry ->
             val id = entry.arguments?.getString("id")?.toIntOrNull() ?: 0
             MqttScreen(vm = viewModel { MqttViewModel(app, id) }, onBack = { nav.popBackStack() })
+        }
+        composable(Routes.WB_TERMINAL) {
+            val target = wbTerminalTarget
+            if (target == null) LaunchedEffect(Unit) { nav.popBackStack() }
+            else {
+                DisposableEffect(target) { onDispose { if (wbTerminalTarget === target) wbTerminalTarget = null } }
+                ru.adsrv.frpjump.ui.ssh.WbTerminalScreen(target, onBack = { nav.popBackStack() }) { identity, user, password ->
+                    val catalog = app.profiles.runtime(identity.profile)?.cloud ?: throw IOException("WB terminal unavailable")
+                    fun eligible(): Boolean {
+                        val view = catalog.view.value
+                        return wbTerminalTarget === identity && nav.currentDestination?.route == Routes.WB_TERMINAL &&
+                            app.profiles.state.value.index.current == identity.profile && app.profiles.runtime(identity.profile)?.cloud === catalog &&
+                            !view.reauthentication && view.selected?.id == identity.organization && view.controllers.orEmpty().any {
+                                it.name == identity.controller && it.serialNumber == identity.serial && it.online && !it.stale
+                            }
+                    }
+                    if (!eligible()) throw IOException("WB terminal unavailable")
+                    val grant = catalog.openWeb(identity.profile, identity.serial, identity.title, WbWebKind.SSH_TERMINAL)
+                    if (!eligible()) throw IOException("WB terminal unavailable")
+                    val session = WbTerminalTransport().open(grant, user, password)
+                    if (!eligible()) { session.close(); throw IOException("WB terminal unavailable") }
+                    session
+                }
+            }
         }
         composable(Routes.WB_WEB) {
             val target = wbWebTarget

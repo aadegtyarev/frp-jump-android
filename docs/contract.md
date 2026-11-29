@@ -168,6 +168,14 @@ shows whether its WebSSH socket opened and the size of the first nonempty binary
 The probe receives only status and message length from the selected controller's
 main frame. It keeps no credentials, terminal contents or session identifiers.
 
+The Terminal action opens a controller sign-in dialog and the app's terminal
+renderer and keyboard controls. Each explicit password sign-in obtains a fresh
+WB Cloud SSH grant for the exact profile, organization and controller. The
+password and the gateway session stay in memory. Tabs belong to that open
+screen, and leaving asks before closing its sessions. The owner can copy
+selected text or paste text into the selected tab; the gateway has no access
+to the clipboard or assistant.
+
 ### 2. Switching profiles
 
 - Devices shows one profile at a time. The FRP header offers the profile switcher, search, an online count and toggle, and Settings. The online count and filter use the profile's last known device state. Stale information remains identified. Tunnel management is on Tunnels.
