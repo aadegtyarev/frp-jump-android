@@ -49,6 +49,7 @@ class WbLoginDialog(
     val onForgetPassword: (String) -> Unit,
     val onUserChanged: (String) -> Unit = {},
     val busy: Boolean = false,
+    val keyDisclosure: Int = R.string.wb_key_disclosure,
 )
 
 /**
@@ -164,7 +165,7 @@ fun SshLoginDialog(
                         stringResource(R.string.ssh_login_key_hint, stringResource(R.string.ssh_keys)),
                         fontSize = 13.sp, color = AppTheme.colors.muted,
                     ) else {
-                        Text(stringResource(R.string.wb_key_disclosure), fontSize = 13.sp, color = AppTheme.colors.muted)
+                        Text(stringResource(wb.keyDisclosure), fontSize = 13.sp, color = AppTheme.colors.muted)
                         TextButton(onClick = {
                             try { picker?.launch(arrayOf("*/*")) } catch (_: ActivityNotFoundException) { keyProblem = true }
                         }) { Text(stringResource(if (keyBytes == null) R.string.wb_key_choose else R.string.wb_key_chosen)) }

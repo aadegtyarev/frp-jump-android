@@ -1781,6 +1781,7 @@
     <string name="wb_terminal_failed">Не удалось открыть терминал. Проверьте подключение и повторите попытку.</string>
     <string name="wb_terminal_sign_in_failed">Не удалось войти по SSH. Проверьте данные для входа на контроллер.</string>
     <string name="wb_key_disclosure">Для входа закрытый ключ и пароль ключа будут отправлены шлюзу WB Cloud.</string>
+    <string name="wb_files_key_disclosure">Для просмотра папок и скачивания ключ и пароль ключа отправляются шлюзу WB Cloud. Они хранятся в памяти, пока открыты «Файлы».</string>
     <string name="wb_key_choose">Выбрать файл закрытого ключа</string>
     <string name="wb_key_chosen">Закрытый ключ выбран · изменить</string>
     <string name="wb_key_passphrase">Пароль ключа (необязательно)</string>

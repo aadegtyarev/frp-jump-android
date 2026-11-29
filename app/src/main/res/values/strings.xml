@@ -1728,6 +1728,7 @@
     <string name="wb_terminal_failed">Could not open terminal. Check the connection and try again.</string>
     <string name="wb_terminal_sign_in_failed">Could not sign in over SSH. Check the controller username and sign-in details.</string>
     <string name="wb_key_disclosure">The private key and passphrase are sent to the WB Cloud gateway for sign-in.</string>
+    <string name="wb_files_key_disclosure">The files gateway needs the private key and passphrase for browsing and downloading. They stay in memory while Files is open.</string>
     <string name="wb_key_choose">Choose private key file</string>
     <string name="wb_key_chosen">Private key selected · change</string>
     <string name="wb_key_passphrase">Passphrase (optional)</string>

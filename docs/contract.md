@@ -180,8 +180,12 @@ and SSH user. It can be forgotten in sign-in. For key sign-in, the dialog explai
 that it sends the selected private key file and its optional passphrase to the
 validated WB Cloud SSH gateway. The file and passphrase are kept only for the
 attempt. The app's FRP SSH key stays in its FRP connection path. WB tabs support
-local text copy and paste. Their remote adapter does not offer FRP tmux recovery,
-FRP Files or assistant command targets.
+local text copy and paste. FRP tmux recovery and assistant command targets
+remain capabilities of FRP sessions.
+
+Files opens the shared native file screen from the WB controller's menu or the
+open WB terminal. The independent file visit uses the validated WB gateway's
+file operations. See the [WB Files contract](files-contract.md#wb-cloud).
 
 ### 2. Switching profiles
 

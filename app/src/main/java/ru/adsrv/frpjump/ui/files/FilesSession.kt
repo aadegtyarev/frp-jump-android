@@ -33,11 +33,15 @@ import ru.adsrv.frpjump.files.DownloadSink
 import ru.adsrv.frpjump.files.FilesKeeper
 import ru.adsrv.frpjump.files.CommandsRefused
 import ru.adsrv.frpjump.files.FilesTarget
+import ru.adsrv.frpjump.files.FilesConnection
 import ru.adsrv.frpjump.files.Found
 import ru.adsrv.frpjump.files.PhoneFiles
 import ru.adsrv.frpjump.files.PickedFile
 import ru.adsrv.frpjump.files.PhoneSideException
 import ru.adsrv.frpjump.files.RemoteEntry
+import ru.adsrv.frpjump.wbcloud.WbFilesAccessExpired
+import ru.adsrv.frpjump.wbcloud.WbTerminalSignInFailure
+import ru.adsrv.frpjump.files.WbFilesTarget
 import ru.adsrv.frpjump.files.RowJobs
 import ru.adsrv.frpjump.files.SftpBrowser
 import ru.adsrv.frpjump.files.TransferJobs
@@ -257,7 +261,15 @@ class FilesSession(
 ) : FilesKeeper.Session {
     var target: FilesTarget? = app.fileTargets.get(targetId)
         private set
-    private val runtime = target?.let { app.profiles.runtime(it.profile) }
+    private var wbTarget = app.fileTargets.getWb(targetId)
+    private val cloudProfile = wbTarget?.profile
+    private val cloudTitle = wbTarget?.title
+    private val cloudUser = wbTarget?.user
+    private val runtime = (target?.profile ?: cloudProfile)?.let { app.profiles.runtime(it) }
+    val readOnly: Boolean = wbTarget != null
+    val wbLoginTarget: WbFilesTarget? get() = wbTarget
+    val title: String? get() = cloudTitle ?: target?.let { it.device + if (it.port != 22) ":${it.port}" else "" }
+    private val profile: String? get() = cloudProfile ?: target?.profile
 
     /** The copy the viewer shows now, deleted when the screen or session goes without the viewer closing it. Main thread. */
     private var viewedCopy: File? = null
@@ -269,12 +281,12 @@ class FilesSession(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     override val tunnel: TunnelRef? get() = target?.takeIf { runtime != null }?.let { TunnelRef(it.profile, it.device, it.port) }
-    override val user: String get() = target?.user.orEmpty()
+    override val user: String get() = (cloudUser ?: target?.user).orEmpty()
 
     /** Where each folder was scrolled to, by its path: the screen returns there, also after the session was kept. Main thread. */
     val positions = mutableMapOf<String, Pair<Int, Int>>()
 
-    private val _state = MutableStateFlow(FilesUiState(showHidden = app.settings.settings.value.filesShowHidden, user = target?.user.orEmpty()))
+    private val _state = MutableStateFlow(FilesUiState(showHidden = app.settings.settings.value.filesShowHidden, user = user))
     val state: StateFlow<FilesUiState> = _state
 
     private val _events = Channel<FilesEvent>(Channel.BUFFERED)
@@ -291,7 +303,7 @@ class FilesSession(
     private var tunnelError: DomainError? = null
 
     private val connectLock = Mutex()
-    private var browser: SftpBrowser? = null
+    private var browser: FilesConnection? = null
     private var connector: SshConnector? = null
     private var loadJob: Job? = null
 
@@ -340,7 +352,7 @@ class FilesSession(
 
     init {
         val t = target
-        if (t == null || runtime == null) {
+        if ((t == null && wbTarget == null) || runtime == null) {
             _state.update { it.copy(status = FilesStatus.Gone) }
         } else {
             scope.launch {
@@ -355,12 +367,25 @@ class FilesSession(
                     }
                 }
             }
-            val key = localPortKey(t.device, t.port)
-            scope.launch {
-                runtime.tunnels.state
-                    .map { s -> TunnelView(s.tunnels.firstOrNull { it.key == key }?.localPort, s.pending[key] == PendingOp.CONNECTING, s.errors[key]) }
-                    .distinctUntilChanged()
-                    .collect(::onTunnel)
+            val wb = wbTarget
+            if (wb != null) {
+                scope.launch {
+                    wb.access.collect { allowed ->
+                        if (!allowed) {
+                            _state.update { it.copy(status = FilesStatus.Gone, entries = emptyList(), path = null) }
+                            close()
+                        }
+                    }
+                }
+                load(null, refresh = false)
+            } else if (t != null) {
+                val key = localPortKey(t.device, t.port)
+                scope.launch {
+                    runtime.tunnels.state
+                        .map { s -> TunnelView(s.tunnels.firstOrNull { it.key == key }?.localPort, s.pending[key] == PendingOp.CONNECTING, s.errors[key]) }
+                        .distinctUntilChanged()
+                        .collect(::onTunnel)
+                }
             }
         }
     }
@@ -409,6 +434,7 @@ class FilesSession(
 
     /** Pull to refresh, and Retry: reconnects when needed; with the tunnel down, brings it up. */
     fun refresh() {
+        if (wbTarget != null) { load(_state.value.path, refresh = true); return }
         val t = target ?: return
         if (localPort == null) {
             if (!tunnelConnecting) runtime?.tunnels?.connectAsync(t.device, t.port, PortKind.SSH)
@@ -526,7 +552,7 @@ class FilesSession(
 
                     override fun discard() = PhoneFiles.delete(app, doc)
                 }
-                downloadInto(b.fs, entry.path, sink, progress)
+                b.useFs { fs -> downloadInto(fs, entry.path, sink, progress) }
                 name
             }
             // Cancelled just as it finished: no "downloaded" for a row the owner cancelled.
@@ -540,7 +566,7 @@ class FilesSession(
      * those being transferred already; one toast says what was left out.
      */
     private fun startable(entries: List<RemoteEntry>): List<RemoteEntry> {
-        if (!_state.value.online || localPort == null) return emptyList<RemoteEntry>().also { toast(Texts.get(R.string.files_needs_connection), NoticeKind.WARN) }
+        if (!_state.value.online || (wbTarget == null && localPort == null)) return emptyList<RemoteEntry>().also { toast(Texts.get(R.string.files_needs_connection), NoticeKind.WARN) }
         val busy = entries.filter { e -> _state.value.downloads[e.path]?.let { it.failure == null } == true }
         when (busy.size) {
             0 -> Unit
@@ -658,7 +684,7 @@ class FilesSession(
                     _events.send(FilesEvent.View(entry.path, file, entry.name))
                 } else {
                     if (view == Viewable.TOO_LARGE) toast(Texts.get(R.string.files_view_too_large, entry.name))
-                    val handed = withContext(Dispatchers.IO) { PhoneFiles.moveToOpenCache(app, checkNotNull(target).profile, file) }
+                    val handed = withContext(Dispatchers.IO) { PhoneFiles.moveToOpenCache(app, checkNotNull(profile), file) }
                     _events.send(FilesEvent.Handover(entry.path, handed, PhoneFiles.mimeType(entry.name), entry.name, share = false))
                 }
             }
@@ -683,7 +709,7 @@ class FilesSession(
      * own copy stays its own and goes as it closes.
      */
     fun handOverViewed(viewed: ViewedFile, share: Boolean) {
-        val profile = target?.profile ?: return
+        val profile = profile ?: return
         transferWork {
             val copy = try {
                 withContext(Dispatchers.IO) { PhoneFiles.copyToOpenCache(app, profile, File(viewed.local)) }
@@ -719,7 +745,7 @@ class FilesSession(
         _state.update { s -> s.copy(downloads = s.downloads.filterNot { it.key == path && it.value.failure != null }) }
     }
 
-    private suspend fun handover(b: SftpBrowser, entry: RemoteEntry, progress: (Long, Long) -> Unit, share: Boolean) {
+    private suspend fun handover(b: FilesConnection, entry: RemoteEntry, progress: (Long, Long) -> Unit, share: Boolean) {
         val file = toCache(b, entry, progress)
         // Cancelled just as it finished: the file is not opened or shared.
         currentCoroutineContext().ensureActive()
@@ -727,11 +753,11 @@ class FilesSession(
     }
 
     /** [entry] downloaded into the app's cache, for another app or ([forViewer]) the viewer. */
-    private suspend fun toCache(b: SftpBrowser, entry: RemoteEntry, progress: (Long, Long) -> Unit, forViewer: Boolean = false): File {
-        val t = checkNotNull(target)
+    private suspend fun toCache(b: FilesConnection, entry: RemoteEntry, progress: (Long, Long) -> Unit, forViewer: Boolean = false): File {
+        val profile = checkNotNull(profile)
         val file = withContext(Dispatchers.IO) {
             val file = try {
-                if (forViewer) PhoneFiles.viewCacheFile(app, t.profile, entry.name) else PhoneFiles.openCacheFile(app, t.profile, entry.name)
+                if (forViewer) PhoneFiles.viewCacheFile(app, profile, entry.name) else PhoneFiles.openCacheFile(app, profile, entry.name)
             } catch (e: IOException) {
                 throw PhoneSideException(e)
             }
@@ -742,7 +768,7 @@ class FilesSession(
                     file.parentFile?.deleteRecursively()
                 }
             }
-            downloadInto(b.fs, entry.path, sink, progress)
+            b.useFs { fs -> downloadInto(fs, entry.path, sink, progress) }
             file
         }
         currentCoroutineContext().ensureActive()
@@ -759,13 +785,13 @@ class FilesSession(
         kind: TransferKind,
         /** A lost download folder: in place of asking for it at once (a batch asks once). */
         onFolderLost: ((RemoteEntry) -> Unit)? = null,
-        block: suspend (SftpBrowser, (Long, Long) -> Unit) -> Unit,
+        block: suspend (FilesConnection, (Long, Long) -> Unit) -> Unit,
     ): Job? {
         val visit = currentVisit() ?: return null
         val now = _state.value.downloads[entry.path]
         if (now != null && now.failure == null) return null.also { toast(Texts.get(R.string.files_busy, entry.name)) }
         val port = localPort
-        if (!_state.value.online || port == null) return null.also { toast(Texts.get(R.string.files_needs_connection), NoticeKind.WARN) }
+        if (!_state.value.online || (wbTarget == null && port == null)) return null.also { toast(Texts.get(R.string.files_needs_connection), NoticeKind.WARN) }
         if (!entry.transferable) {
             return null.also { toast(Texts.get(if (entry.link?.broken == true) R.string.files_broken_toast else R.string.files_not_regular, entry.name), NoticeKind.WARN) }
         }
@@ -774,10 +800,12 @@ class FilesSession(
             val me = currentCoroutineContext().job
             // A cancelled one leaves the row alone: it may show a new transfer of the same file by now.
             val mine = { ownsVisit(visit) && downloadJobs.owns(entry.path, me) }
+            var attempted: FilesConnection? = null
             try {
                 val progress = downloadProgress(entry, kind, mine)
                 slots.run(onStart = { if (mine()) setDownload(entry.path, Transfer(entry.name, 0, entry.size, kind)) }) {
                     val b = connected(port)
+                    attempted = b
                     block(b, progress)
                 }
                 if (mine()) _state.update { it.copy(downloads = it.downloads - entry.path) }
@@ -786,7 +814,7 @@ class FilesSession(
                 throw e
             } catch (e: Exception) {
                 if (!mine()) return@launch
-                val message = connectionTrouble(e) ?: fileProblem(e)
+                val message = connectionTrouble(e, failedBrowser = attempted) ?: fileProblem(e)
                 setDownload(entry.path, Transfer(entry.name, 0, entry.size, kind, failure = message))
                 if (isFolderAccess(e)) onFolderLost?.invoke(entry) ?: _events.trySend(FilesEvent.PickFolder(listOf(entry)))
             } finally {
@@ -809,6 +837,7 @@ class FilesSession(
 
     /** Uploads [uris] one after another into the folder shown now, "Keep both" on a name clash. */
     fun upload(uris: List<Uri>) {
+        if (readOnly) return
         val visit = currentVisit() ?: return
         if (uris.isEmpty()) return
         val dir = _state.value.path
@@ -824,6 +853,7 @@ class FilesSession(
 
     /** Retry of a failed upload, into the folder it was for. */
     fun retryUpload(id: Long) {
+        if (readOnly) return
         if (currentVisit() == null) return
         val failed = _state.value.uploads.firstOrNull { it.id == id && it.transfer.failure != null } ?: return
         if (!_state.value.online || localPort == null) return toast(Texts.get(R.string.files_needs_connection), NoticeKind.WARN)
@@ -897,6 +927,7 @@ class FilesSession(
      * the device; hits come into [FilesUiState.deepSearch] as they are found.
      */
     fun searchSubfolders(query: String) {
+        if (readOnly) return
         val root = _state.value.path ?: return
         val text = query.trim()
         // Names hold no `/`: the screen says so in place of searching.
@@ -915,7 +946,7 @@ class FilesSession(
             }
             try {
                 val b = connected(port)
-                val outcome = searchNames(b::exec, root, text, hidden) { hits ->
+                val outcome = searchNames((b as SftpBrowser)::exec, root, text, hidden) { hits ->
                     _state.update { now -> now.deepSearch?.withHits(id, hits)?.let { now.copy(deepSearch = it) } ?: now }
                 }
                 end { it.copy(end = outcome.end, skipped = outcome.skipped, message = outcome.message) }
@@ -954,7 +985,7 @@ class FilesSession(
         scope.launch {
             try {
                 val b = connected(port)
-                val entry = withContext(Dispatchers.IO) { readEntry(b.fs, parentOf(found.path), found.path.substringAfterLast('/')) }
+                val entry = b.useFs { fs -> withContext(Dispatchers.IO) { readEntry(fs, parentOf(found.path), found.path.substringAfterLast('/')) } }
                 if (entry.isDir) {
                     open(entry.folderPath)
                 } else {
@@ -973,25 +1004,30 @@ class FilesSession(
     }
 
     private fun load(path: String?, refresh: Boolean) {
-        val t = target ?: return
+        val t = target
+        if (t == null && wbTarget == null) return
         loadJob?.cancel()
         loadJob = scope.launch {
-            val port = localPort ?: return@launch showCached(path, tunnelDown())
+            val port = localPort
+            if (wbTarget == null && port == null) return@launch showCached(path, tunnelDown())
             _state.update { it.copy(busy = !refresh, refreshing = refresh) }
+            var attempted: FilesConnection? = null
             try {
                 val b = connected(port)
-                val folder = readFolder(b.fs, path ?: ".")
+                attempted = b
+                val folder = b.useFs { fs -> readFolder(fs, path ?: if (wbTarget != null) "/" else ".") }
                 if (path == null) {
                     home = folder.path
-                    withContext(Dispatchers.IO) { runCatching { app.listings.saveHome(t.profile, t.device, t.port, t.user, folder.path) } }
+                    if (t != null) withContext(Dispatchers.IO) { runCatching { app.listings.saveHome(t.profile, t.device, t.port, t.user, folder.path) } }
                 }
-                withContext(Dispatchers.IO) { runCatching { app.listings.save(t.profile, t.device, t.port, folder.path, folder.entries) } }
+                if (t != null) withContext(Dispatchers.IO) { runCatching { app.listings.save(t.profile, t.device, t.port, folder.path, folder.entries) } }
                 _state.update { it.copy(status = FilesStatus.Ready) }
                 show(folder.path, folder.entries)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (connectionTrouble(e, path) == null) {
+                if (closed) return@launch
+                if (connectionTrouble(e, path, attempted) == null) {
                     val at = path ?: home ?: "~"
                     val problem = Texts.get(R.string.files_list_failed, at, fileProblem(e))
                     if (_state.value.status == FilesStatus.Ready && _state.value.path != null && path != _state.value.path) {
@@ -1015,7 +1051,18 @@ class FilesSession(
      * status and returns the words for it; null when it is not about the
      * connection (the device refused one operation, or the phone failed).
      */
-    private suspend fun connectionTrouble(e: Throwable, path: String? = _state.value.path): String? = when {
+    private suspend fun connectionTrouble(e: Throwable, path: String? = _state.value.path, failedBrowser: FilesConnection? = null): String? = when {
+        wbTarget != null && (e is WbFilesAccessExpired || e is WbTerminalSignInFailure) -> {
+            if (failedBrowser != null && browser !== failedBrowser || failedBrowser == null && browser != null) Texts.get(R.string.files_needs_connection)
+            else {
+                if (failedBrowser != null) dropBrowser(failedBrowser)
+                val refused = e is WbTerminalSignInFailure
+                val message = Texts.get(if (refused) R.string.wb_terminal_sign_in_failed else R.string.files_needs_connection)
+                _state.update { it.copy(status = FilesStatus.Failed(message, loginRefused = refused)) }
+                message
+            }
+        }
+        wbTarget != null -> null
         e is HostKeyRejected -> {
             dropBrowser()
             _state.update {
@@ -1051,7 +1098,7 @@ class FilesSession(
         val port = localPort ?: return
         loadJob = scope.launch {
             try {
-                val folder = readFolder(connected(port).fs, dir)
+                val folder = connected(port).useFs { fs -> readFolder(fs, dir) }
                 withContext(Dispatchers.IO) { runCatching { app.listings.save(t.profile, t.device, t.port, folder.path, folder.entries) } }
                 if (_state.value.path == dir) show(folder.path, folder.entries)
             } catch (e: CancellationException) {
@@ -1100,13 +1147,28 @@ class FilesSession(
     }
 
     /** The open SFTP connection through the tunnel at [port], made again when it dropped. */
-    private suspend fun connected(port: Int): SftpBrowser = connectLock.withLock {
-        browser?.takeIf { it.isOpen && it.connector.localPort == port }?.let { return it }
+    private suspend fun connected(port: Int?): FilesConnection = connectLock.withLock {
+        val wb = wbTarget
+        if (wb != null) {
+            browser?.let { return it }
+            val opened = wb.open()
+            try {
+                currentCoroutineContext().ensureActive()
+                if (closed) throw CancellationException("Files closed")
+                browser = opened
+                return opened
+            } catch (e: Throwable) {
+                withContext(Dispatchers.IO + NonCancellable) { opened.close() }
+                throw e
+            }
+        }
+        val local = checkNotNull(port)
+        (browser as? SftpBrowser)?.takeIf { it.isOpen && it.connector.localPort == local }?.let { return it }
         val t = checkNotNull(target)
         val hostKeys = hostKeysOverride ?: checkNotNull(runtime).hostKeys
         browser?.let { old -> withContext(Dispatchers.IO) { old.close() } }
         browser = null
-        val made = SshConnector(t.profile, hostKeys, t.device, t.port, port, t.user, t.auth, app.sshEnv)
+        val made = SshConnector(t.profile, hostKeys, t.device, t.port, local, t.user, t.auth, app.sshEnv)
         connector = made
         val b = SftpBrowser(made)
         try {
@@ -1119,8 +1181,9 @@ class FilesSession(
         b
     }
 
-    private fun dropBrowser() {
+    private fun dropBrowser(expected: FilesConnection? = null) {
         val b = browser ?: return
+        if (expected != null && b !== expected) return
         browser = null
         app.appScope.launch(Dispatchers.IO) { b.close() }
     }
@@ -1170,7 +1233,7 @@ class FilesSession(
         if (closed) return
         synchronized(transferLifetime) { if (transferVisit == null) transferVisit = Any() }
         while (_events.tryReceive().isSuccess) Unit
-        if (localPort != null) load(_state.value.path, refresh = false)
+        if (wbTarget != null || localPort != null) load(_state.value.path, refresh = false)
     }
 
     /**
@@ -1187,11 +1250,13 @@ class FilesSession(
         val stopping = stopTransferVisit()
         val b = browser
         browser = null
+        wbTarget = null
         viewedCopy?.let(::deleteViewCopy)
         viewedCopy = null
         app.appScope.launch(Dispatchers.IO) {
+            if (readOnly) b?.close()
             withTimeoutOrNull(CLEANUP_WAIT_MS) { stopping.joinAll() }
-            b?.close()
+            if (!readOnly) b?.close()
             PhoneFiles.pruneOpenCache(app, HANDED_OVER_KEEP_MS)
             PhoneFiles.pruneViewCache(app, VIEW_LEFT_MS)
         }

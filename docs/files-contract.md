@@ -1,4 +1,4 @@
-# frp-jump for Android — files (SFTP) contract
+# frp-jump for Android — files contract
 
 ## Scope
 
@@ -16,18 +16,37 @@ for visual minimalism. SSH identity and tunnel behavior belong to the
 
 - Files works with devices reached through the app's SSH connections, within
   the SSH user's permissions. It does not escalate privileges with `sudo`.
-- Listing and file bytes use SFTP. Search in subfolders uses a command channel
+- For FRP, listing and file bytes use SFTP. Search in subfolders uses a command channel
   on the Files SSH connection; basic browsing does not require a command shell.
 - Terminal "Insert image" does not use a Files visit: it opens its own SFTP
   channel on the terminal tab's connection ([SSH contract](ssh-persist-contract.md#remote-image-files))
   and changes no Files ownership, transfer or cleanup rule here.
-- Files owns its own SSH/SFTP connection, separate from terminal channels.
+- FRP Files owns its own SSH/SFTP connection, separate from terminal channels.
   A transfer or failure on one must not close the other's SSH connection.
   They still depend on the same tunnel.
 - `FilesKeeper` owns sessions; a file screen attaches to one `FilesSession`.
   The session owns the current folder, listings, scroll positions and transfer
   visit. Transfer rows and jobs belong to that visit, not to a terminal or a
   process-persistent service queue.
+
+## WB Cloud
+
+An online controller's Files action and the folder icon of its open terminal
+open the shared file screen. The visit starts at the controller's root and
+supports browsing, local name search, opening and downloading files. The
+available actions follow the WB adapter's read-only capabilities. The file
+visit has its own gateway connection and ends when the screen closes or the
+app observes loss of profile or organization access. The controller's
+terminal stays independent.
+
+Each file connection obtains a fresh grant for the exact profile, organization
+and controller. Requests to the validated gateway use credentials scoped to the
+visit. The sign-in dialog discloses that browsing and downloading can send the
+selected key and passphrase to that gateway and keep them in memory until the
+visit closes. Explicitly remembered passwords use the encrypted WB login
+store and are saved after a successful first listing. An expired grant can be
+retried with a fresh grant. Cancelling one read stops its calls and discards
+incomplete local output.
 
 ## Where it lives
 

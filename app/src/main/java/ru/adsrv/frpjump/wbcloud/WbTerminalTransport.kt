@@ -4,11 +4,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import okhttp3.Cookie
-import okhttp3.CookieJar
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
-import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -66,41 +63,16 @@ class WbTerminalTransport internal constructor(private val baseClient: OkHttpCli
         openUrl(origin, username, WbTerminalAuth.Password(password))
 
     internal suspend fun openUrl(origin: HttpUrl, username: String, auth: WbTerminalAuth): WbTerminalSession {
-        require(sameOrigin(origin, origin))
         var owned: WbTerminalSession? = null
         try {
             return withTimeoutOrNull(30_000) {
-                val jar = GatewayCookies(origin)
-                val http = baseClient.newBuilder().cookieJar(jar).followRedirects(false).followSslRedirects(false)
-                    .retryOnConnectionFailure(false).connectTimeout(10, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS).build()
-                var url = origin
-                var redirects = 0
-                while (true) {
-                    val next = request(http, Request.Builder().url(url).get().build()) { response ->
-                        if (response.code in 300..399) response.header("Location")?.let(url::resolve)
-                            ?: throw IOException("WB gateway redirect rejected")
-                        else {
-                            if (!response.isSuccessful) throw IOException("WB gateway connection failed")
-                            null
-                        }
-                    } ?: break
-                    if (++redirects > 5 || !sameOrigin(origin, next)) throw IOException("WB gateway redirect rejected")
-                    url = next
-                }
-                val root = origin.newBuilder().encodedPath("/").query(null).fragment(null).build()
-                val originHeader = "${root.scheme}://${root.host}" + if (root.port == 443) "" else ":${root.port}"
-                val form = MultipartBody.Builder().setType(MultipartBody.FORM)
-                    .addFormDataPart("username", username)
-                    .apply {
-                        when (auth) {
-                            is WbTerminalAuth.Password -> addFormDataPart("password", auth.value)
-                                .addFormDataPart("privatekey", "").addFormDataPart("passphrase", "")
-                            is WbTerminalAuth.PrivateKey -> addFormDataPart("password", "")
-                                .addFormDataPart("privatekey", "privatekey", auth.body())
-                                .addFormDataPart("passphrase", auth.passphrase.orEmpty())
-                        }
-                    }.build()
-                val ids = request(http, Request.Builder().url(root).header("Origin", originHeader).post(form).build()) { response ->
+                val gateway = WbSshGateway(origin, baseClient)
+                gateway.bootstrap()
+                val root = gateway.root
+                val http = gateway.http
+                val originHeader = gateway.originHeader
+                val form = wbSshForm(username, auth).build()
+                val ids = wbGatewayRequest(http, Request.Builder().url(root).header("Origin", originHeader).post(form).build()) { response ->
                     if (!response.isSuccessful) throw WbTerminalSignInFailure()
                     try {
                         val body = response.body ?: throw WbTerminalSignInFailure()
@@ -133,29 +105,6 @@ class WbTerminalTransport internal constructor(private val baseClient: OkHttpCli
             throw failure
         }
     }
-
-    private suspend fun <T> request(http: OkHttpClient, request: Request, consume: (okhttp3.Response) -> T): T {
-        val call = http.newCall(request)
-        return try { blockingCancellable(call::cancel) { call.execute().use(consume) } }
-        catch (e: kotlinx.coroutines.CancellationException) { throw e }
-        catch (e: WbTerminalSignInFailure) { throw e }
-        catch (_: IOException) { throw IOException("WB gateway request failed") }
-    }
-}
-
-private fun sameOrigin(a: HttpUrl, b: HttpUrl) = b.isHttps && a.scheme == b.scheme && a.host == b.host && a.port == b.port && b.username.isEmpty() && b.password.isEmpty()
-
-private class GatewayCookies(private val origin: HttpUrl) : CookieJar {
-    private val cookies = mutableListOf<Cookie>()
-    @Synchronized override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
-        if (!sameOrigin(origin, url)) return
-        cookies.forEach { cookie ->
-            this.cookies.removeAll { it.name == cookie.name && it.domain == cookie.domain && it.path == cookie.path }
-            if (cookie.expiresAt > System.currentTimeMillis()) this.cookies.add(cookie)
-        }
-    }
-    @Synchronized override fun loadForRequest(url: HttpUrl): List<Cookie> =
-        if (sameOrigin(origin, url)) cookies.filter { it.expiresAt > System.currentTimeMillis() && it.matches(url) } else emptyList()
 }
 
 class WbTerminalSession internal constructor() : AutoCloseable {
