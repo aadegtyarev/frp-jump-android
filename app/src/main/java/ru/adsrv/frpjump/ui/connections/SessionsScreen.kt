@@ -1,6 +1,9 @@
 package ru.adsrv.frpjump.ui.connections
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
@@ -15,6 +18,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.graphics.SolidColor
@@ -71,6 +75,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.ui.graphics.Color
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.IconButton
 import androidx.compose.runtime.remember
@@ -115,6 +120,7 @@ fun SessionsScreen(
     profileNames: Map<String, String> = emptyMap(),
     onOpenDeviceTunnels: (String, String) -> Unit = { _, _ -> },
     onAskAssistant: ((List<ChatAttachment>) -> Boolean)? = null,
+    onSettings: (() -> Unit)? = null,
 ) {
     val allTerminals by terminals.sessions.collectAsStateWithLifecycle()
     val everyTerminal by terminals.all.collectAsStateWithLifecycle()
@@ -145,6 +151,11 @@ fun SessionsScreen(
     val colors = AppTheme.colors
     val assistantLabel = stringResource(R.string.assistant_title)
     var query by rememberSaveable { mutableStateOf("") }
+    var searchFocused by remember { mutableStateOf(false) }
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val closeSearch: () -> Unit = { focus.clearFocus(); keyboard?.hide() }
+    ru.adsrv.frpjump.ui.CloseSearchOnImeDismiss(searchFocused, closeSearch)
     var selected by remember { mutableStateOf(setOf<SessionRef>()) }
     val openAsk = remember { OpenRow() }
     BackHandler(enabled = selected.isNotEmpty()) { selected = emptySet() }
@@ -167,25 +178,30 @@ fun SessionsScreen(
     LaunchedEffect(shownRefs) { selected = selected intersect shownRefs }
     Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)).statusBarsPadding()) {
         if (selected.isEmpty()) {
-            val focus = LocalFocusManager.current
             val requester = remember { FocusRequester() }
-            val keyboard = LocalSoftwareKeyboardController.current
             val searchLabel = stringResource(R.string.sessions_search)
-            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp).testTag("sessions_search_surface").heightIn(min = 48.dp)
-                .background(colors.card, RoundedCornerShape(ru.adsrv.frpjump.ui.HeaderControlRadius))
-                .border(BorderStroke(1.dp, colors.outline), RoundedCornerShape(ru.adsrv.frpjump.ui.HeaderControlRadius)).clickable { requester.requestFocus(); keyboard?.show() }.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(SearchGlyph, contentDescription = null, tint = colors.muted, modifier = Modifier.size(20.dp).testTag("sessions_search_icon"))
-                BasicTextField(value = query, onValueChange = { query = it }, singleLine = true,
-                    textStyle = TextStyle(fontSize = 16.sp, color = colors.ink), cursorBrush = SolidColor(colors.accent),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).padding(start = 8.dp).focusRequester(requester).testTag("sessions_search").semantics { contentDescription = searchLabel },
-                    decorationBox = { field ->
-                        Box(contentAlignment = Alignment.CenterStart) {
-                            if (query.isEmpty()) Text(stringResource(R.string.sessions_search), color = colors.muted, fontSize = 16.sp, modifier = Modifier.testTag("sessions_search_hint"))
-                            Box(Modifier.testTag("sessions_search_value")) { field() }
-                        }
-                    })
-                if (query.isNotEmpty()) IconButton(onClick = { query = "" }, modifier = Modifier.size(48.dp)) { Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.connections_clear_query), tint = colors.muted) }
+            BackHandler(enabled = searchFocused) { closeSearch() }
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (searchFocused) IconButton(onClick = closeSearch, modifier = Modifier.size(48.dp).testTag("sessions_search_back")) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.search_close), tint = colors.ink)
+                }
+                Row(Modifier.weight(1f).testTag("sessions_search_surface").heightIn(min = 48.dp)
+                    .background(colors.card, RoundedCornerShape(ru.adsrv.frpjump.ui.HeaderControlRadius))
+                    .border(BorderStroke(1.dp, colors.outline), RoundedCornerShape(ru.adsrv.frpjump.ui.HeaderControlRadius)).clickable { requester.requestFocus(); keyboard?.show() }.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(SearchGlyph, contentDescription = null, tint = colors.muted, modifier = Modifier.size(20.dp).testTag("sessions_search_icon"))
+                    BasicTextField(value = query, onValueChange = { query = it }, singleLine = true,
+                        textStyle = TextStyle(fontSize = 16.sp, color = colors.ink), cursorBrush = SolidColor(colors.accent),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { closeSearch() }),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).padding(start = 8.dp).onFocusChanged { searchFocused = it.isFocused }.focusRequester(requester).testTag("sessions_search").semantics { contentDescription = searchLabel },
+                        decorationBox = { field ->
+                            Box(contentAlignment = Alignment.CenterStart) {
+                                if (query.isEmpty()) Text(stringResource(R.string.sessions_search), color = colors.muted, fontSize = 16.sp, modifier = Modifier.testTag("sessions_search_hint"))
+                                Box(Modifier.testTag("sessions_search_value")) { field() }
+                            }
+                        })
+                    if (query.isNotEmpty()) IconButton(onClick = { query = "" }, modifier = Modifier.size(48.dp)) { Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.connections_clear_query), tint = colors.muted) }
+                }
+                if (!searchFocused && onSettings != null) ru.adsrv.frpjump.ui.SettingsGear(framed = true, onClick = onSettings)
             }
         } else {
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 16.dp).testTag("sessions_selection"), verticalAlignment = Alignment.CenterVertically) {
@@ -200,7 +216,9 @@ fun SessionsScreen(
         }
     LazyColumn(
         Modifier
-            .fillMaxSize().testTag("sessions_list"),
+            .fillMaxSize().testTag("sessions_list").pointerInput(searchFocused) {
+                if (searchFocused) awaitEachGesture { awaitFirstDown(requireUnconsumed = false); closeSearch() }
+            },
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {

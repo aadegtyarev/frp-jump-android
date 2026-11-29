@@ -15,6 +15,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Before
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import ru.adsrv.frpjump.connections.*
@@ -23,6 +24,12 @@ import ru.adsrv.frpjump.tunnel.*
 import ru.adsrv.frpjump.ui.FrpJumpTheme
 import ru.adsrv.frpjump.ui.Routes
 import ru.adsrv.frpjump.ui.TUNNEL_SCOPE
+import ru.adsrv.frpjump.ui.openSettings
+import ru.adsrv.frpjump.ui.SETTINGS_GEAR_TAG
+import ru.adsrv.frpjump.ui.settings.SettingsScreen
+import ru.adsrv.frpjump.ui.settings.SettingsViewModel
+import androidx.lifecycle.viewmodel.compose.viewModel
+import ru.adsrv.frpjump.FrpJumpApp
 import ru.adsrv.frpjump.ui.openDeviceTunnels
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.io.File
@@ -79,11 +86,37 @@ class UnifiedTunnelsFlowTest {
                 composable(Routes.CONNECTIONS) { entry ->
                     val request by entry.savedStateHandle.getStateFlow<ArrayList<String>?>(TUNNEL_SCOPE, null).collectAsStateWithLifecycle()
                     ConnectionsContent(state, emptyList(), emptyMap(), ui, actions, request, { entry.savedStateHandle[TUNNEL_SCOPE] = null }, onlyOn, { onlyOn = it }, {}, { it() },
-                        { stopped = it }, {}, { added = it.profile })
+                        { stopped = it }, {}, { added = it.profile }, { nav.openSettings() })
+                }
+                composable(Routes.SETTINGS) {
+                    SettingsScreen(viewModel { SettingsViewModel(compose.activity.application as FrpJumpApp) }, null, null, {}, {}, { nav.popBackStack() }, {})
                 }
                 composable("files") { Button(onClick = { nav.popBackStack() }) { Text("Back from Files") } }
             }
         }
+    }
+
+    @Test fun settingsBackKeepsScopedQueryAndFilter() {
+        host()
+        compose.onNodeWithText("Work device").performClick()
+        compose.onNodeWithTag(TUNNELS_SEARCH_TAG).performClick()
+        compose.onNodeWithTag(TUNNELS_SEARCH_FIELD_TAG).performTextInput("SSH")
+        compose.onNodeWithTag(TUNNELS_SEARCH_BACK_TAG).performClick()
+        compose.onNodeWithTag(TUNNELS_FILTER_TAG).performClick()
+        compose.onNodeWithTag(SETTINGS_GEAR_TAG).performClick()
+        compose.onNodeWithContentDescription(compose.activity.getString(ru.adsrv.frpjump.R.string.back)).assertIsDisplayed().performClick()
+        compose.onNodeWithTag(TUNNELS_FILTER_TAG).assertIsOn()
+        compose.onNodeWithTag("tunnels_devices_reset").assertIsDisplayed()
+        compose.onNodeWithTag(TUNNELS_SEARCH_TAG).performClick()
+        compose.onNodeWithTag(TUNNELS_SEARCH_FIELD_TAG).assertTextContains("SSH")
+        compose.onNodeWithTag(TUNNELS_SEARCH_BACK_TAG).performClick()
+        compose.onNodeWithTag(SETTINGS_GEAR_TAG).performClick()
+        compose.onNodeWithContentDescription(compose.activity.getString(ru.adsrv.frpjump.R.string.back)).assertIsDisplayed()
+        compose.waitForIdle()
+        androidx.test.espresso.Espresso.pressBack()
+        compose.onNodeWithTag(TUNNELS_FILTER_TAG).assertIsOn()
+        compose.onNodeWithTag("tunnels_devices_reset").assertIsDisplayed()
+        shot("unified-tunnels-settings-return")
     }
 
     @Test fun selectedDeviceAndFilesBackKeepExactScope() {
@@ -116,7 +149,7 @@ class UnifiedTunnelsFlowTest {
         compose.onNodeWithTag("card_files").performTouchInput { click() }
         compose.onNodeWithText("Back from Files").assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals(1, filesOpened) }
-        compose.onNodeWithText("SSH").assertExists()
+        assertTrue(compose.onNodeWithTag(TUNNELS_SEARCH_TAG).fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.ContentDescription].single().contains("SSH"))
         compose.onNodeWithTag(TUNNELS_FILTER_TAG).performClick()
         compose.onNodeWithTag(TUNNELS_STOP_ALL_TAG).assertIsDisplayed().performClick()
         compose.runOnIdle {

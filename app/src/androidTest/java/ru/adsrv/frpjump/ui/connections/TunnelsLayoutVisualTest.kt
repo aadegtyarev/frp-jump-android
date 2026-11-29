@@ -85,7 +85,7 @@ class TunnelsLayoutVisualTest {
                 val ui = remember { ConnectionUi() }
                 val actions = remember { RowActions({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, { false }, {}, {}) }
                 Box(Modifier.widthIn(max = 400.dp).fillMaxHeight().background(AppTheme.colors.ground)) {
-                    ConnectionsContent(state, emptyList(), emptyMap(), ui, actions, if (emptyDevice) arrayListOf("work", "archive") else null, {}, false, {}, {}, { it() }, {}, {}, {})
+                    ConnectionsContent(state, emptyList(), emptyMap(), ui, actions, if (emptyDevice) arrayListOf("work", "archive") else null, {}, false, {}, {}, { it() }, {}, {}, {}, {})
                 }
             }
         }
@@ -139,7 +139,7 @@ class TunnelsLayoutVisualTest {
         compose.onNodeWithTag(TUNNELS_SEARCH_FIELD_TAG).performImeAction()
         compose.onNodeWithTag("tunnels_devices_filter").assertIsDisplayed()
         compose.onNodeWithTag(TUNNELS_FILTER_TAG).assertIsDisplayed()
-        compose.onNodeWithText("SSH").assertExists()
+        assertTrue(compose.onNodeWithTag(TUNNELS_SEARCH_TAG).fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.ContentDescription].single().contains("SSH"))
         shot("tunnels-search-blurred")
         compose.onNodeWithTag(TUNNELS_SEARCH_TAG).performClick()
         compose.onNodeWithTag(TUNNELS_SEARCH_CLEAR_TAG).performClick()

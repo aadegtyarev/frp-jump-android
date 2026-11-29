@@ -3,6 +3,9 @@ package ru.adsrv.frpjump.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
@@ -14,6 +17,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.Layout
@@ -77,3 +85,15 @@ fun SectionTitleRow(title: String, modifier: Modifier = Modifier, actions: @Comp
 }
 
 const val SECTION_TITLE_TAG = "section_title"
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun CloseSearchOnImeDismiss(searching: Boolean, closeSearch: () -> Unit) {
+    val imeVisible = WindowInsets.isImeVisible
+    var sawSearchIme by remember { mutableStateOf(false) }
+    LaunchedEffect(searching, imeVisible) {
+        if (!searching) sawSearchIme = false
+        else if (imeVisible) sawSearchIme = true
+        else if (sawSearchIme) closeSearch()
+    }
+}
