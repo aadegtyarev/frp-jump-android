@@ -1,8 +1,11 @@
 package ru.adsrv.frpjump.wbcloud
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.update
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.sync.Mutex
@@ -36,6 +39,7 @@ class WbCatalog(private val session: WbSession, private val api: WbCloudApi) : D
     private val lock = Mutex()
     private val selectionVersion = AtomicLong()
     private val loaded = linkedMapOf<String, List<DeviceRow>>()
+    private val terminalDeniedOrganizations = MutableStateFlow<Set<String>>(emptySet())
     private val marks = mutableSetOf<Any>()
     override val wanted: Boolean get() = synchronized(marks) { marks.isNotEmpty() }
     override fun want(screen: Any, on: Boolean) { synchronized(marks) { if (on) marks.add(screen) else marks.remove(screen) } }
@@ -49,6 +53,35 @@ class WbCatalog(private val session: WbSession, private val api: WbCloudApi) : D
     } }
 
     fun identity() = session.identity()
+
+    internal suspend fun confirmTerminalController(target: WbTerminalTarget): Boolean = lock.withLock {
+        if (!hasTerminalAccess(target)) return@withLock false
+        try {
+            var page = 1
+            do {
+                val result = session.request { api.controllers(it, target.organization, page, target.serial) }
+                val exact = result.results.firstOrNull { it.id == target.controller && it.serialNumber == target.serial }
+                if (exact != null) return@withLock exact.isAgentOk
+                page++
+            } while (result.next != null)
+            false
+        } catch (failure: Exception) {
+            if (failure is CancellationException) throw failure
+            fail(failure, target.organization)
+            false
+        }
+    }
+
+    internal fun hasTerminalAccess(target: WbTerminalTarget): Boolean =
+        terminalOrganizationAllowed(target.organization, view.value, terminalDeniedOrganizations.value)
+
+    internal fun terminalAccess(target: WbTerminalTarget): Flow<Boolean> =
+        combine(view, terminalDeniedOrganizations) { snapshot, denied ->
+            terminalOrganizationAllowed(target.organization, snapshot, denied)
+        }.distinctUntilChanged()
+
+    private fun terminalOrganizationAllowed(id: String, snapshot: WbCatalogView, denied: Set<String>): Boolean =
+        !snapshot.reauthentication && id !in denied && snapshot.organizations.orEmpty().any { it.id == id }
 
     internal suspend fun webUrl(serial: String, kind: WbWebKind = WbWebKind.HOME_UI): String? = try {
         session.request { api.webUrl(it, serial, kind) }
@@ -108,6 +141,7 @@ class WbCatalog(private val session: WbSession, private val api: WbCloudApi) : D
                 rows += group
             }
             loaded.clear(); loaded.putAll(complete)
+            terminalDeniedOrganizations.value = emptySet()
             _state.value = DeviceList(devices = rows.distinctBy { it.name }, updatedAt = Instant.now())
             _view.update { it.copy(organizations = organizations, counts = counts, reauthentication = false) }
             true
@@ -139,6 +173,7 @@ class WbCatalog(private val session: WbSession, private val api: WbCloudApi) : D
             val rows = result.results.map(::row)
             val controllers = if (page == 1) rows else (_view.value.controllers.orEmpty() + rows).distinctBy { it.name }
             loaded[organization.id] = controllers
+            terminalDeniedOrganizations.update { it - organization.id }
             _state.value = DeviceList(devices = loaded.values.flatten().distinctBy { it.name }, updatedAt = Instant.now(), partial = true)
             _view.update { view ->
                 if (selectionVersion.get() != version || view.selected?.id != organization.id) view
@@ -177,7 +212,10 @@ class WbCatalog(private val session: WbSession, private val api: WbCloudApi) : D
         val forbidden = e is WbHttpException && e.status == 403
         val deniedOrganizations = forbidden && organizationId == null
         if (denied || deniedOrganizations) loaded.clear()
-        else if (forbidden && organizationId != null) loaded.remove(organizationId)
+        else if (forbidden && organizationId != null) {
+            loaded.remove(organizationId)
+            terminalDeniedOrganizations.update { it + organizationId }
+        }
         if (forbidden && !deniedOrganizations && organizationId != null && _state.value.devices != null) {
             _state.value = _state.value.copy(devices = loaded.values.flatten().distinctBy { it.name }, partial = true)
         }

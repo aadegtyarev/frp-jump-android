@@ -217,6 +217,12 @@ class WbCloudTest {
         catalog.more()
         assertEquals(listOf("SN1", "SN2"), catalog.state.value.devices!!.map { it.serialNumber })
         assertNull(catalog.view.value.nextPage)
+        val terminal = WbTerminalTarget("profile", "org", "one", "SN1", "First")
+        catalog.leaveOrganization()
+        assertTrue(catalog.confirmTerminalController(terminal))
+        assertFalse(catalog.confirmTerminalController(terminal.copy(organization = "another")))
+        assertFalse(catalog.confirmTerminalController(terminal.copy(serial = "another")))
+        assertFalse(catalog.confirmTerminalController(terminal.copy(controller = "two", serial = "SN2")))
         assertTrue(catalog.pullAll())
         assertFalse(catalog.state.value.partial)
     }

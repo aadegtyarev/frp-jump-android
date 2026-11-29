@@ -55,6 +55,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -105,7 +106,11 @@ import ru.adsrv.frpjump.ssh.SshAuthMethod
 import ru.adsrv.frpjump.ssh.toAuth
 import ru.adsrv.frpjump.ssh.KeyInstallTarget
 import ru.adsrv.frpjump.ssh.SshLogin
+import ru.adsrv.frpjump.ssh.SessionOpener
 import ru.adsrv.frpjump.ssh.SshSession
+import ru.adsrv.frpjump.ssh.TerminalTab
+import ru.adsrv.frpjump.ssh.TerminalPasteTarget
+import ru.adsrv.frpjump.ssh.WbTransport
 import ru.adsrv.frpjump.ssh.SshSessions
 import ru.adsrv.frpjump.sessions.OpenSessions
 import ru.adsrv.frpjump.ssh.SshState
@@ -135,8 +140,8 @@ import ru.adsrv.frpjump.tunnel.SessionKind
 import ru.adsrv.frpjump.tunnel.TunnelRef
 
 private data class PendingTerminalPaste(
-    val session: SshSession, val ask: PastePlan.Ask,
-    val connection: SshSession.PasteTarget,
+    val session: TerminalTab, val ask: PastePlan.Ask,
+    val connection: TerminalPasteTarget,
     val submission: DraftSubmission? = null, val execute: Boolean = false,
     val selection: Any? = null,
 )
@@ -173,17 +178,19 @@ fun TerminalScreen(
     keyLoginTarget: (SshSession) -> KeyInstallTarget?,
     /** Tests only: stands in for "the tab is Open" and for the system picker, which an emulator without an SSH server cannot reach. */
     imageHooks: ImageEntryHooks? = null,
+    onWbLogin: (WbTransport, Boolean) -> Unit = { _, _ -> },
 ) {
-    val all by sessions.sessions.collectAsStateWithLifecycle()
+    val all by sessions.ownerTabs.collectAsStateWithLifecycle()
     val stored by snippetStore.snippets.collectAsStateWithLifecycle()
     val hidden by pendingUndo.hidden.collectAsStateWithLifecycle()
+    fun tabHidden(tab: TerminalTab, hiddenNow: Set<String>): Boolean =
+        if (tab is SshSession) sessionHidden(hiddenNow, SessionKind.TERMINAL, tab.id, TunnelRef(tab.profile, tab.device, tab.port))
+        else PendingUndo.sessionKey(SessionKind.TERMINAL, tab.id) in hiddenNow
     // A tab closed, or its tunnel disconnected, while the Undo is on screen is not shown; it still runs.
-    val list = remember(all, hidden) {
-        all.filterNot { sessionHidden(hidden, SessionKind.TERMINAL, it.id, TunnelRef(it.profile, it.device, it.port)) }
-    }
+    val list = remember(all, hidden) { all.filterNot { tabHidden(it, hidden) } }
     var referenceAdmitted by remember { mutableStateOf(initialReference == null) }
     if (!referenceAdmitted) {
-        val exact = list.firstOrNull { it.id == initialId && it.assistantReference == initialReference && it.state.value == SshState.Open }
+        val exact = list.firstOrNull { it.id == initialId && (it as? SshSession)?.assistantReference == initialReference && it.state.value == SshState.Open }
         if (exact == null) {
             val context = LocalContext.current
             LaunchedEffect(initialReference) {
@@ -234,6 +241,7 @@ fun TerminalScreen(
     var barMenu by remember { mutableStateOf(false) }
     /** The terminal's selected text, read when the menu opened; kept only until the menu closes (by any item or a dismiss). */
     var menuSelection by remember { mutableStateOf<String?>(null) }
+    var menuSession by remember { mutableStateOf<TerminalSession?>(null) }
     /** The links on the visible screen, read when the menu opened. */
     var menuLinks by remember { mutableStateOf<List<String>>(emptyList()) }
     // Ask takes it (and clears it) before it closes the menu, so this only drops what no item used.
@@ -245,13 +253,21 @@ fun TerminalScreen(
         sessions.selectClipboardSource(id)
         if (id != null) selectedId = id
     }
+    fun selectedNow(tab: TerminalTab): Boolean {
+        val hiddenNow = pendingUndo.hidden.value
+        val visible = sessions.ownerTabs.value.filterNot { tabHidden(it, hiddenNow) }
+        return (visible.firstOrNull { it.id == selectedId } ?: visible.firstOrNull()) === tab
+    }
     /** The session whose device and port the login dialog of a long press on "+" is for. */
     var loginLikeId by rememberSaveable { mutableStateOf<Int?>(null) }
     /** The dialog is "Change login" of an ended session: the new one takes its tab. */
     var loginReplaces by rememberSaveable { mutableStateOf(false) }
     fun changeLogin(id: Int) {
-        loginReplaces = true
-        loginLikeId = id
+        val tab = list.firstOrNull { it.id == id }
+        if (tab is WbTransport) onWbLogin(tab, true) else {
+            loginReplaces = true
+            loginLikeId = id
+        }
     }
     val selected = list.firstOrNull { it.id == selectedId } ?: list.firstOrNull()
     // Initial/restored/fallback selection, not tied to listener lifetime or app visibility.
@@ -274,6 +290,7 @@ fun TerminalScreen(
         onBack()
     }
     if (selected == null) return
+    val selectedFrp = selected as? SshSession
     val gone = stringResource(R.string.terminal_session_gone)
     // A new tab is selected; when the session to copy closed meanwhile, a toast says so.
     fun openedOrGone(opened: SshSession?) {
@@ -291,7 +308,8 @@ fun TerminalScreen(
         closeSessions.terminal(id, undo = { selectSession(id) })
     }
     fun reconnectTab(id: Int) {
-        sessions.reconnect(id)?.let { selectSession(it.id) }
+        val tab = list.firstOrNull { it.id == id }
+        if (tab is WbTransport) onWbLogin(tab, true) else sessions.reconnect(id)?.let { selectSession(it.id) }
     }
     val tabActions = SessionTabActions(
         select = { selectSession(it) },
@@ -300,28 +318,34 @@ fun TerminalScreen(
         changeLogin = ::changeLogin,
         // The same login at once; a refused one, or a remembered password since forgotten, needs the dialog.
         add = {
-            if (reusesLogin(selected.auth, selected.authRefused) { sessions.hasRememberedPassword(selected, selected.user) }) {
-                openedOrGone(sessions.openLike(selected.id))
+            if (selected is WbTransport) onWbLogin(selected, false)
+            else if (selectedFrp != null && reusesLogin(selectedFrp.auth, selectedFrp.authRefused) { sessions.hasRememberedPassword(selectedFrp, selectedFrp.user) }) {
+                openedOrGone(sessions.openLike(selectedFrp.id))
             } else {
                 loginReplaces = false
                 loginLikeId = selected.id
             }
         },
         addAs = {
-            loginReplaces = false
-            loginLikeId = selected.id
+            if (selected is WbTransport) onWbLogin(selected, false) else {
+                loginReplaces = false
+                loginLikeId = selected.id
+            }
         },
         // From a tab's menu: the login dialog for that tab's device and port, as "+" long press does for the selected one.
         logInAs = { id ->
-            loginReplaces = false
-            loginLikeId = id
+            val tab = list.firstOrNull { it.id == id }
+            if (tab is WbTransport) onWbLogin(tab, false) else {
+                loginReplaces = false
+                loginLikeId = id
+            }
         },
-        rename = { id, name -> list.firstOrNull { it.id == id }?.rename(name) },
-        keyLogin = { id -> list.firstOrNull { it.id == id }?.let(keyLoginTarget)?.let(keyLogin::start) },
-        offersKeyLogin = { id -> list.firstOrNull { it.id == id }?.let(keyLoginTarget) != null },
+        rename = { id, name -> list.firstOrNull { it.id == id }?.renameTerminal(name) },
+        keyLogin = { id -> (list.firstOrNull { it.id == id } as? SshSession)?.let(keyLoginTarget)?.let(keyLogin::start) },
+        offersKeyLogin = { id -> (list.firstOrNull { it.id == id } as? SshSession)?.let(keyLoginTarget) != null },
     )
     val state by selected.state.collectAsStateWithLifecycle()
-    val newShell by selected.newShell.collectAsStateWithLifecycle()
+    val newShell = selectedFrp?.newShell?.collectAsStateWithLifecycle()?.value ?: false
     val draftStates by sessions.drafts.state.collectAsStateWithLifecycle()
     val draft = draftStates[selected.id] ?: TerminalDraft()
     var editorValue by remember(selected.id) {
@@ -340,6 +364,7 @@ fun TerminalScreen(
     val locked = LocalAppLocked.current
     val modifiers = remember { Modifiers() }
     val current = rememberUpdatedState(selected)
+    val isLocked = rememberUpdatedState(locked)
     val selectionToken = remember(selected.id) { Any() }
     val currentSelection = rememberUpdatedState(selectionToken)
     // The link whose sheet is open (its text as in the terminal), and the list of the links on the screen (⋮ and TalkBack).
@@ -351,9 +376,15 @@ fun TerminalScreen(
             terminal.setTerminalViewClient(ViewClient(this, modifiers,
                 onScaleStep = { step -> sessions.fontSize.value = (sessions.fontSize.value + step).coerceIn(MIN_FONT_SP, MAX_FONT_SP) },
                 onTyped = { current.value.typed() },
+                locked = { isLocked.value },
+                acceptInput = { session -> terminal.currentSession === session && current.value.terminal.session === session && selectedNow(current.value) },
+                logMessages = { current.value is SshSession && terminal.currentSession === current.value.terminal.session },
                 onResize = { current.value.let { s -> if (terminal.currentSession === s.terminal.session) s.resize(s.terminal.columns, s.terminal.rows) } },
             ))
-            onTap = TerminalTap(terminal, { current.value }, ::showKeyboard, onLink = { linkAsk.value = it })::onTap
+            inputAllowed = { !isLocked.value && terminal.currentSession === current.value.terminal.session && selectedNow(current.value) }
+            onMiddlePaste = { if (inputAllowed()) terminal.currentSession?.onPasteTextFromClipboard() }
+            val tap = TerminalTap(terminal, { current.value }, ::showKeyboard, onLink = { linkAsk.value = it })
+            onTap = { event -> inputAllowed() && tap.onTap(event) }
             // TalkBack: its touch exploration leaves taps alone, so the links are reached by an action on the terminal, there only
             // while the screen has a link.
             ViewCompat.setAccessibilityDelegate(terminal, object : AccessibilityDelegateCompat() {
@@ -402,7 +433,7 @@ fun TerminalScreen(
     // The one way into the photo picker (the menu item, the long press on Paste, the editor's button). Callers pass lambdas, not
     // a reference to this local function: equal references are skipped on recomposition and would keep an old tab (see #156).
     fun tabOpen(tab: SshSession) = imageHooks?.isOpen?.invoke(tab) ?: (tab.state.value == SshState.Open)
-    val canInsertImage = (imageHooks?.isOpen?.invoke(selected) ?: (state == SshState.Open)) && imageRuns[selected.id] == null
+    val canInsertImage = selectedFrp != null && (imageHooks?.isOpen?.invoke(selectedFrp) ?: (state == SshState.Open)) && imageRuns[selected.id] == null
     val shownTab = rememberUpdatedState(selected)
     fun pickImageFor(tab: SshSession) {
         // [tab] is what the caller was composed with; a stale caller (an old tab) or a tab that is not Open or busy does nothing.
@@ -418,18 +449,19 @@ fun TerminalScreen(
     }
     // A tab closed (its Undo pending, closed for good, its tunnel gone) takes its image with it.
     LaunchedEffect(list) { cancelRunsOfGoneTabs(imageRuns, list.map { it.id }.toSet()) }
-    fun sendPaste(target: SshSession, text: String, submission: DraftSubmission?, connection: SshSession.PasteTarget, execute: Boolean, selection: Any?) {
+    fun sendPaste(target: TerminalTab, text: String, submission: DraftSubmission?, connection: TerminalPasteTarget, execute: Boolean, selection: Any?) {
         val result = attemptPaste(
             available = {
                 (!execute || pasteExecutionSelected(selection, currentSelection.value, target.id, current.value.id)) &&
-                    sessions.find(target.id) === target && target.state.value == SshState.Open &&
-                    !sessionHidden(pendingUndo.hidden.value, SessionKind.TERMINAL, target.id, TunnelRef(target.profile, target.device, target.port))
+                    sessions.ownerTabs.value.any { it === target } && target.state.value == SshState.Open &&
+                    (if (target is SshSession) !sessionHidden(pendingUndo.hidden.value, SessionKind.TERMINAL, target.id, TunnelRef(target.profile, target.device, target.port))
+                     else PendingUndo.sessionKey(SessionKind.TERMINAL, target.id) !in pendingUndo.hidden.value)
             },
             paste = {
                 // Literal text; explicit long action appends CR inside the captured
                 // output transaction, never via whichever tab happens to be current.
                 modifiers.clear()
-                target.paste(text, connection, execute)
+                target.pasteTerminal(text, connection, execute)
             },
         )
         when (result) {
@@ -451,13 +483,13 @@ fun TerminalScreen(
         if (pasteAsk != null || currentEditorSurface.value !== editorSurface || current.value.id != selected.id) return
         val live = sessions.drafts.state.value[selected.id] ?: return
         if (!live.textMode || live.expanded != draft.expanded) return
-        val connection = selected.capturePasteTarget() ?: run {
+        val connection = selected.captureTerminalPasteTarget() ?: run {
             context.notice(context.getString(R.string.terminal_not_open), NoticeKind.WARN)
             return
         }
         focusManager.clearFocus(force = true)
         val submission = sessions.drafts.submission(selected.id) ?: return
-        when (val plan = planPaste(submission.text, pasteBracketed(selected.terminal.bracketedPaste, selected.tmux.inUse))) {
+        when (val plan = planPaste(submission.text, selected.pasteBracketed)) {
             null -> Unit
             is PastePlan.Paste -> sendPaste(selected, plan.text, submission, connection, execute, selectionToken)
             is PastePlan.Ask -> pasteAsk = PendingTerminalPaste(selected, plan, connection, submission, execute, selectionToken)
@@ -494,12 +526,18 @@ fun TerminalScreen(
             override fun onCursorStateChanged(visible: Boolean) = Unit
 
             override fun onPasteAsk(session: SshSession, ask: PastePlan.Ask) {
-                val connection = session.capturePasteTarget()
+                onTerminalPasteAsk(session, ask)
+            }
+
+            override fun onTerminalPasteAsk(session: TerminalTab, ask: PastePlan.Ask) {
+                if (isLocked.value || !selectedNow(session) || view.currentSession !== session.terminal.session) return
+                val connection = session.captureTerminalPasteTarget()
                 if (connection != null) pasteAsk = PendingTerminalPaste(session, ask, connection)
                 else context.notice(context.getString(R.string.terminal_not_open), NoticeKind.WARN)
             }
 
             override fun onPasteImage(session: SshSession) {
+                if (isLocked.value || !selectedNow(session) || view.currentSession !== session.terminal.session) return
                 if (session.state.value != SshState.Open) context.notice(context.getString(R.string.terminal_not_open), NoticeKind.WARN)
                 else if (imageRuns[session.id] == null) imageOffer.offer(session)
             }
@@ -518,7 +556,10 @@ fun TerminalScreen(
     // A new font size re-measures the grid; onEmulatorSet then sends window-change.
     LaunchedEffect(fontSp) { view.setTextSize(spToPx(context, fontSp)) }
     LaunchedEffect(selected.id) {
-        view.attachSession(selected.terminal.session)
+        barMenu = false
+        menuSelection = null
+        menuSession = null
+        input.attachSession(selected.terminal.session)
         view.onScreenUpdated()
         if (!draft.textMode && !locked) input.requestFocus()
     }
@@ -560,7 +601,7 @@ fun TerminalScreen(
                 title = {
                     Column {
                         Text(
-                            selected.device + if (selected.port != 22) ":${selected.port}" else "",
+                            selected.device + if (selectedFrp != null && selectedFrp.port != 22) ":${selectedFrp.port}" else "",
                             fontSize = 16.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
@@ -583,7 +624,7 @@ fun TerminalScreen(
                 actions = {
                     val smaller = stringResource(R.string.terminal_text_smaller)
                     val larger = stringResource(R.string.terminal_text_larger)
-                    IconButton(onClick = { onOpenFiles(selected) }) {
+                    IconButton(enabled = selectedFrp != null, onClick = { selectedFrp?.let(onOpenFiles) }) {
                         Icon(FolderGlyph, contentDescription = stringResource(R.string.files), modifier = Modifier.size(20.dp))
                     }
                     IconButton(onClick = { setFullscreen(true) }) {
@@ -592,8 +633,9 @@ fun TerminalScreen(
                     Box {
                         IconButton(onClick = {
                             // The selection as it is when the menu is used, not later (the menu's own window can end it).
-                            menuSelection = if (onAskAssistant != null) view.selectedTerminalText() else null
-                            menuLinks = view.screenLinks(selected)
+                            menuSession = selected.terminal.session.takeIf { view.currentSession === it && current.value === selected && selectedNow(selected) && !locked }
+                            menuSelection = if (onAskAssistant != null && selectedFrp != null && menuSession != null) view.selectedTerminalText() else null
+                            menuLinks = if (menuSession != null) view.screenLinks(selected) else emptyList()
                             barMenu = true
                         }) {
                             Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.more))
@@ -623,14 +665,16 @@ fun TerminalScreen(
                                 text = { Text(stringResource(R.string.snippets)) },
                                 onClick = { barMenu = false; managing = true },
                             )
-                            if (onAskAssistant != null) DropdownMenuItem(
+                            if (onAskAssistant != null && selectedFrp != null) DropdownMenuItem(
                                 text = { Text(stringResource(R.string.terminal_ask_assistant)) },
                                 modifier = Modifier.testTag("terminal_ask_assistant"),
                                 onClick = {
                                     barMenu = false
-                                    val quote = ChatQuote.block(menuSelection, context.getString(R.string.chat_quote_truncated))
+                                    val bound = menuSession === selectedFrp.terminal.session && view.currentSession === menuSession && current.value === selectedFrp && selectedNow(selectedFrp) && !locked
+                                    val quote = if (bound) ChatQuote.block(menuSelection, context.getString(R.string.chat_quote_truncated)) else null
                                     menuSelection = null
-                                    onAskAssistant(selected, quote)
+                                    menuSession = null
+                                    if (bound) onAskAssistant(selectedFrp, quote)
                                 },
                             )
                             // Only while the visible screen has a link, so the menu does not grow for nothing.
@@ -646,17 +690,17 @@ fun TerminalScreen(
                                 enabled = canInsertImage,
                                 onClick = {
                                     barMenu = false
-                                    pickImageFor(selected)
+                                    selectedFrp?.let { pickImageFor(it) }
                                 },
                             )
                             // Off while the device is being asked: a second tap would only ask again.
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.terminal_close_all, selected.device)) },
-                                enabled = !closingAll,
+                                enabled = !closingAll && selectedFrp != null,
                                 onClick = {
                                     barMenu = false
                                     closingAll = true
-                                    val from = selected
+                                    val from = selectedFrp ?: return@DropdownMenuItem
                                     scope.launch {
                                         try {
                                             closeAllOfPhone(context, sessions, pendingUndo, from)
@@ -683,7 +727,24 @@ fun TerminalScreen(
                 // Always under the bar. Full screen and landscape with the keyboard up keep it
                 // only for several sessions: there it is the only way to see and switch them.
                 if (!(fullscreen || compact) || list.size > 1) {
-                    SessionTabs(list, selected.id, profileColors, tabActions)
+                    val tabPresentations = list.map { tab ->
+                        key(tab.id) {
+                            val tabState by tab.state.collectAsStateWithLifecycle()
+                            val name by tab.tabName.collectAsStateWithLifecycle()
+                            val frp = tab as? SshSession
+                            val keyUsed = frp?.keyUsed?.collectAsStateWithLifecycle()?.value
+                            TerminalTabPresentation(tab.id, if (frp != null) tabLabel(frp.user, frp.device, frp.port, frp.number) else "${tab.user} · ${tab.device} · ${tab.number}",
+                                colors.termProfile(profileColors[tab.profile] ?: "grey"),
+                                when (tabState) {
+                                    SshState.Connecting -> TerminalTabPresentationState.CONNECTING
+                                    SshState.Open -> TerminalTabPresentationState.OPEN
+                                    is SshState.Reconnecting -> TerminalTabPresentationState.RECONNECTING
+                                    is SshState.HostKeyUnknown, is SshState.HostKeyChanged -> TerminalTabPresentationState.ASKS
+                                    is SshState.Ended -> TerminalTabPresentationState.ENDED
+                                }, name, keyUsed, frp?.openedBy == SessionOpener.ASSISTANT)
+                        }
+                    }
+                    TerminalSessionTabs(tabPresentations, selected.id, tabActions)
                 }
                 // Full screen has no bar: say what the session is doing until it is open.
                 if (fullscreen && state != SshState.Open && state !is SshState.Ended && state !is SshState.Reconnecting) {
@@ -747,7 +808,7 @@ fun TerminalScreen(
                         Row(modifier = Modifier.align(Alignment.End)) {
                             // Off while a try is under way: a tap shows at once that one started.
                             TextButton(
-                                onClick = selected::reconnectNow,
+                                onClick = { selectedFrp?.reconnectNow() },
                                 enabled = !reconnecting.trying,
                                 colors = ButtonDefaults.textButtonColors(contentColor = colors.accent),
                             ) { Text(stringResource(R.string.terminal_reconnect_now)) }
@@ -794,7 +855,7 @@ fun TerminalScreen(
                 if (!draft.textMode) SnippetsRow(
                     snippets = snippets,
                     onSend = { text, run ->
-                        if (state != SshState.Open) {
+                        if (locked || current.value !== selected || !selectedNow(selected) || view.currentSession !== selected.terminal.session || state != SshState.Open) {
                             context.notice(notOpen, NoticeKind.WARN)
                         } else {
                             // The Enter key sends CR; so do line breaks inside a command.
@@ -825,17 +886,19 @@ fun TerminalScreen(
                             onExpand = { sessions.drafts.expand(selected.id, true); focusManager.clearFocus(force = true) },
                             onKeys = { setTextMode(false) },
                             canInsertImage = canInsertImage,
-                            onInsertImage = { pickImageFor(selected) },
+                            onInsertImage = { selectedFrp?.let { pickImageFor(it) } },
                         )
                     },
                     onKeyboard = { show -> if (show) input.showKeyboard(explicit = true) else input.hideKeyboard() },
                     // The same paste as the selection menu's: bracketed when the remote side asked for it.
-                    onPaste = { view.currentSession?.onPasteTextFromClipboard() },
+                    onPaste = { if (!locked && current.value === selected && selectedNow(selected) && view.currentSession === selected.terminal.session) view.currentSession?.onPasteTextFromClipboard() },
                     canOfferImage = canInsertImage,
-                    onInsertImage = { pickImageFor(selected) },
+                    onInsertImage = { selectedFrp?.let { pickImageFor(it) } },
                     onKey = { key ->
-                        selected.typed()
-                        sendExtraKey(view, key, modifiers)
+                        if (!locked && current.value === selected && selectedNow(selected) && view.currentSession === selected.terminal.session) {
+                            selected.typed()
+                            sendExtraKey(view, key, modifiers)
+                        }
                     },
                 )
             }
@@ -857,7 +920,7 @@ fun TerminalScreen(
                 expanded = true,
                 onKeys = { setTextMode(false) },
                 canInsertImage = canInsertImage,
-                onInsertImage = { pickImageFor(selected) },
+                onInsertImage = { selectedFrp?.let { pickImageFor(it) } },
             )
         }
     }
@@ -891,7 +954,7 @@ fun TerminalScreen(
     }
     linkAsk.value?.let { link -> LinkSheet(link, onDismiss = { linkAsk.value = null }) }
     // The session the dialog is for closed under it (its tunnel went): say so rather than vanish.
-    val loginFrom = loginLikeId?.let { id -> list.firstOrNull { it.id == id } }
+    val loginFrom = loginLikeId?.let { id -> list.firstOrNull { it.id == id } as? SshSession }
     LaunchedEffect(loginLikeId, loginFrom == null) {
         if (loginLikeId != null && loginFrom == null) {
             loginLikeId = null
@@ -920,15 +983,15 @@ fun TerminalScreen(
 
     KeyLoginDialogs(keyLogin)
 
-    when (val s = state) {
+    if (selectedFrp != null) when (val s = state) {
         is SshState.HostKeyUnknown -> HostKeyTrustDialog(
-            "${selected.device}:${selected.port}", s.presented,
-            onTrust = selected::trustHostKey,
+            "${selectedFrp.device}:${selectedFrp.port}", s.presented,
+            onTrust = selectedFrp::trustHostKey,
             onCancel = { dropTab(selected.id) },
         )
         is SshState.HostKeyChanged -> HostKeyChangedDialog(
-            "${selected.device}:${selected.port}", s.pinned, s.presented,
-            onForget = selected::forgetOldHostKey,
+            "${selectedFrp.device}:${selectedFrp.port}", s.pinned, s.presented,
+            onForget = selectedFrp::forgetOldHostKey,
             onCancel = { dropTab(selected.id) },
         )
         else -> Unit
@@ -956,7 +1019,7 @@ private fun BarButton(text: String, description: String, enabled: Boolean = true
 }
 
 @Composable
-private fun statusLine(session: SshSession, state: SshState): String = session.user + " \u00B7 " + when (state) {
+private fun statusLine(session: TerminalTab, state: SshState): String = session.user + " \u00B7 " + when (state) {
     SshState.Connecting -> stringResource(R.string.terminal_state_connecting)
     SshState.Open -> stringResource(R.string.terminal_state_open)
     is SshState.HostKeyUnknown -> stringResource(R.string.terminal_status_host_key_unknown)
@@ -977,7 +1040,8 @@ internal class ViewClient(
     private val onTyped: () -> Unit,
     private val onResize: () -> Unit,
     private val locked: () -> Boolean = { false },
-    private val logMessages: Boolean = true,
+    private val acceptInput: (TerminalSession) -> Boolean = { true },
+    private val logMessages: () -> Boolean = { true },
 ) : TerminalViewClient {
     override fun onScale(scale: Float): Float {
         // Pinch: step the shared font size once the gesture has scaled ~20 %.
@@ -1003,11 +1067,12 @@ internal class ViewClient(
 
     // The owner's own input (not the terminal's replies to the remote side) ends the "new shell" bar.
     override fun onKeyDown(keyCode: Int, e: KeyEvent, session: TerminalSession): Boolean {
+        if (locked() || !acceptInput(session)) return true
         onTyped()
-        return locked()
+        return false
     }
 
-    override fun onKeyUp(keyCode: Int, e: KeyEvent) = locked()
+    override fun onKeyUp(keyCode: Int, e: KeyEvent) = locked() || input.terminal.currentSession?.let { !acceptInput(it) } != false
 
     override fun onLongPress(event: MotionEvent) = false
 
@@ -1021,8 +1086,9 @@ internal class ViewClient(
     override fun readFnKey() = false
 
     override fun onCodePoint(codePoint: Int, ctrlDown: Boolean, session: TerminalSession): Boolean {
+        if (locked() || !acceptInput(session)) return true
         onTyped()
-        return locked()
+        return false
     }
 
     /** The grid was (re)measured: tell the remote side. */
@@ -1031,11 +1097,11 @@ internal class ViewClient(
     }
 
     override fun logError(tag: String?, message: String?) {
-        if (logMessages) Log.e(tag ?: TAG, message.orEmpty())
+        if (logMessages()) Log.e(tag ?: TAG, message.orEmpty())
     }
 
     override fun logWarn(tag: String?, message: String?) {
-        if (logMessages) Log.w(tag ?: TAG, message.orEmpty())
+        if (logMessages()) Log.w(tag ?: TAG, message.orEmpty())
     }
 
     override fun logInfo(tag: String?, message: String?) = Unit
@@ -1045,11 +1111,11 @@ internal class ViewClient(
     override fun logVerbose(tag: String?, message: String?) = Unit
 
     override fun logStackTraceWithMessage(tag: String?, message: String?, e: Exception?) {
-        if (logMessages) Log.w(tag ?: TAG, message.orEmpty(), e)
+        if (logMessages()) Log.w(tag ?: TAG, message.orEmpty(), e)
     }
 
     override fun logStackTrace(tag: String?, e: Exception?) {
-        if (logMessages) Log.w(tag ?: TAG, e)
+        if (logMessages()) Log.w(tag ?: TAG, e)
     }
 
     private companion object {

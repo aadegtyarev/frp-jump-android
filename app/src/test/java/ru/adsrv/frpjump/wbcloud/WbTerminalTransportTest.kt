@@ -3,6 +3,7 @@ package ru.adsrv.frpjump.wbcloud
 import kotlinx.coroutines.runBlocking
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
+import okhttp3.MultipartBody
 import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
@@ -80,6 +81,68 @@ class WbTerminalTransportTest {
         assertTrue(bodies.single().contains("name=\"password\""))
         assertTrue(bodies.single().contains("password-canary"))
     }
+    private fun pemBoundary(boundary: String, format: String = "") =
+        "-----$boundary ${format}PRIVATE KEY-----"
+
+    @Test fun keyLoginSendsExactFileBytesAndOptionalPassphrase() = runBlocking {
+        val original = "${pemBoundary("BEGIN", "OPENSSH ")}\r\nключ\r\n${pemBoundary("END", "OPENSSH ")}\r\n".toByteArray()
+        val input = original.copyOf()
+        val auth = WbTerminalAuth.PrivateKey(input, "passphrase-canary")
+        input.fill(42)
+        var posted: MultipartBody? = null
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            if (request.method == "GET") response(request) else {
+                posted = request.body as MultipartBody
+                response(request, 403, "private-key-canary")
+            }
+        }.build()
+        try { WbTerminalTransport(client).openUrl("https://synthetic.invalid/".toHttpUrl(), "root", auth); fail() }
+        catch (e: IOException) {
+            assertFalse(e.toString().contains("canary"))
+        }
+        val parts = posted!!.parts
+        fun bytes(index: Int) = okio.Buffer().also { parts[index].body.writeTo(it) }.readByteArray()
+        assertEquals(4, parts.size)
+        assertTrue(parts[0].headers.toString().contains("name=\"username\""))
+        assertArrayEquals("root".toByteArray(), bytes(0))
+        assertTrue(parts[1].headers.toString().contains("name=\"password\""))
+        assertArrayEquals(byteArrayOf(), bytes(1))
+        assertTrue(parts[2].headers.toString().contains("name=\"privatekey\"; filename=\"privatekey\""))
+        assertArrayEquals(original, bytes(2))
+        assertTrue(parts[3].headers.toString().contains("name=\"passphrase\""))
+        assertArrayEquals("passphrase-canary".toByteArray(), bytes(3))
+        assertFalse(auth.toString().contains("canary"))
+    }
+
+    @Test fun keySizeIsBoundedBeforeAnyRequestAndEmptyPassphraseIsAllowed() = runBlocking {
+        for (size in listOf(0, 16 * 1024 + 1)) {
+            try { WbTerminalAuth.PrivateKey(ByteArray(size)); fail() }
+            catch (e: IllegalArgumentException) { assertFalse(e.toString().contains("canary")) }
+        }
+        for (invalid in listOf("not a key".toByteArray(), byteArrayOf(-1),
+            "${pemBoundary("BEGIN", "RSA ")}\nwrong\n${pemBoundary("END", "EC ")}".toByteArray())) {
+            try { WbTerminalAuth.PrivateKey(invalid); fail() }
+            catch (_: IllegalArgumentException) { }
+        }
+        val prefix = "${pemBoundary("BEGIN")}\n"
+        val suffix = "\n${pemBoundary("END")}"
+        val key = (prefix + "a".repeat(16 * 1024 - prefix.length - suffix.length) + suffix).toByteArray()
+        val auth = WbTerminalAuth.PrivateKey(key)
+        var posted: MultipartBody? = null
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            if (request.method == "GET") response(request) else {
+                posted = request.body as MultipartBody
+                response(request, 403)
+            }
+        }.build()
+        try { WbTerminalTransport(client).openUrl("https://synthetic.invalid/".toHttpUrl(), "u", auth); fail() }
+        catch (_: WbTerminalSignInFailure) { }
+        assertEquals(16 * 1024L, posted!!.parts[2].body.contentLength())
+        assertEquals(0L, posted!!.parts[3].body.contentLength())
+    }
+
     @Test fun oversizedResponseIsRejectedOnWorker() = runBlocking {
         val caller = Thread.currentThread()
         var worker: Thread? = null

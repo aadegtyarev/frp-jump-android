@@ -14,7 +14,7 @@ class SessionCountTest {
 
     @Test
     fun `a row's terminal count leaves MQTT sessions out`() {
-        val open = listOf(SessionOn(ssh, live = true), SessionOn(ssh, live = true, SessionKind.MQTT))
+        val open = listOf(SessionOn(ssh, live = true), SessionOn(ssh, live = true, SessionKind.MQTT), SessionOn(null, live = true))
         assertEquals(SessionCount(1, 0), sessionsThrough(open, ssh))
     }
 

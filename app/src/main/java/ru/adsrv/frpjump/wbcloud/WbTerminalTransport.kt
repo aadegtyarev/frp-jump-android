@@ -11,6 +11,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString
@@ -26,6 +27,26 @@ import java.util.ArrayDeque
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
+sealed class WbTerminalAuth {
+    class Password(internal val value: String) : WbTerminalAuth()
+
+    class PrivateKey(bytes: ByteArray, internal val passphrase: String? = null) : WbTerminalAuth() {
+        private val key = bytes.also {
+            require(it.isNotEmpty() && it.size <= 16 * 1024) { "Invalid WB private key" }
+        }.copyOf()
+        init {
+            val text = try {
+                Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(key)).toString().trim()
+            } catch (_: java.nio.charset.CharacterCodingException) { throw IllegalArgumentException("Invalid WB private key") }
+            require(listOf("OPENSSH PRIVATE KEY", "PRIVATE KEY", "ENCRYPTED PRIVATE KEY", "RSA PRIVATE KEY", "EC PRIVATE KEY").any {
+                text.startsWith("-----BEGIN $it-----") && text.endsWith("-----END $it-----")
+            }) { "Invalid WB private key" }
+        }
+        internal fun body() = key.toRequestBody()
+    }
+}
+
 internal class WbTerminalSignInFailure : IOException("WB SSH sign-in failed")
 
 /** An ephemeral gateway session; neither credentials nor gateway cookies are stored. */
@@ -33,11 +54,18 @@ class WbTerminalTransport internal constructor(private val baseClient: OkHttpCli
     constructor() : this(OkHttpClient())
 
     suspend fun open(target: WbWebTarget, username: String, password: String): WbTerminalSession {
-        require(target.kind.service == "ssh" && validWbWebUrl(target.serial, target.url, target.kind))
-        return openUrl(target.url.toHttpUrl(), username, password)
+        return open(target, username, WbTerminalAuth.Password(password))
     }
 
-    internal suspend fun openUrl(origin: HttpUrl, username: String, password: String): WbTerminalSession {
+    suspend fun open(target: WbWebTarget, username: String, auth: WbTerminalAuth): WbTerminalSession {
+        require(target.kind.service == "ssh" && validWbWebUrl(target.serial, target.url, target.kind))
+        return openUrl(target.url.toHttpUrl(), username, auth)
+    }
+
+    internal suspend fun openUrl(origin: HttpUrl, username: String, password: String): WbTerminalSession =
+        openUrl(origin, username, WbTerminalAuth.Password(password))
+
+    internal suspend fun openUrl(origin: HttpUrl, username: String, auth: WbTerminalAuth): WbTerminalSession {
         require(sameOrigin(origin, origin))
         var owned: WbTerminalSession? = null
         try {
@@ -62,8 +90,16 @@ class WbTerminalTransport internal constructor(private val baseClient: OkHttpCli
                 val root = origin.newBuilder().encodedPath("/").query(null).fragment(null).build()
                 val originHeader = "${root.scheme}://${root.host}" + if (root.port == 443) "" else ":${root.port}"
                 val form = MultipartBody.Builder().setType(MultipartBody.FORM)
-                    .addFormDataPart("username", username).addFormDataPart("password", password)
-                    .addFormDataPart("privatekey", "").addFormDataPart("passphrase", "").build()
+                    .addFormDataPart("username", username)
+                    .apply {
+                        when (auth) {
+                            is WbTerminalAuth.Password -> addFormDataPart("password", auth.value)
+                                .addFormDataPart("privatekey", "").addFormDataPart("passphrase", "")
+                            is WbTerminalAuth.PrivateKey -> addFormDataPart("password", "")
+                                .addFormDataPart("privatekey", "privatekey", auth.body())
+                                .addFormDataPart("passphrase", auth.passphrase.orEmpty())
+                        }
+                    }.build()
                 val ids = request(http, Request.Builder().url(root).header("Origin", originHeader).post(form).build()) { response ->
                     if (!response.isSuccessful) throw WbTerminalSignInFailure()
                     try {

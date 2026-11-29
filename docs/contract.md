@@ -168,13 +168,20 @@ shows whether its WebSSH socket opened and the size of the first nonempty binary
 The probe receives only status and message length from the selected controller's
 main frame. It keeps no credentials, terminal contents or session identifiers.
 
-The Terminal action opens a controller sign-in dialog and the app's terminal
-renderer and keyboard controls. Each explicit password sign-in obtains a fresh
-WB Cloud SSH grant for the exact profile, organization and controller. The
-password and the gateway session stay in memory. Tabs belong to that open
-screen, and leaving asks before closing its sessions. The owner can copy
-selected text or paste text into the selected tab; the gateway has no access
-to the clipboard or assistant.
+The Terminal action opens the shared sign-in dialog and terminal. FRP and WB Cloud
+use the same tab list, terminal controls, drafts and Sessions screen. Back leaves
+open tabs available from Sessions. Explicit close, profile removal and observed
+loss of profile or organization access close the associated WB tabs.
+
+Each WB connection requests a fresh SSH grant for its exact profile, organization
+and controller. An explicitly remembered password is sealed on the phone only
+after the channel opens, scoped to that profile, organization, controller serial
+and SSH user. It can be forgotten in sign-in. For key sign-in, the dialog explains
+that it sends the selected private key file and its optional passphrase to the
+validated WB Cloud SSH gateway. The file and passphrase are kept only for the
+attempt. The app's FRP SSH key stays in its FRP connection path. WB tabs support
+local text copy and paste. Their remote adapter does not offer FRP tmux recovery,
+FRP Files or assistant command targets.
 
 ### 2. Switching profiles
 

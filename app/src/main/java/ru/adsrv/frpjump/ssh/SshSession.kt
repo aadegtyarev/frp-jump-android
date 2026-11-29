@@ -85,19 +85,19 @@ class SshEnvironment(
  * Construct on the main thread (the terminal binds to the main looper).
  */
 class SshSession(
-    val id: Int,
-    val profile: String,
+    override val id: Int,
+    override val profile: String,
     val hostKeys: HostKeyStore,
-    val device: String,
+    override val device: String,
     val port: Int,
     val localPort: Int,
-    val user: String,
+    override val user: String,
     auth: SshAuth,
     private val env: SshEnvironment,
     private val scope: CoroutineScope,
     terminalClient: TerminalSessionClient,
     /** Its place among the open sessions to the same user, device and port, in the order they were opened; kept while it lives. */
-    val number: Int = 1,
+    override val number: Int = 1,
     /** The tmux session of the tab it replaces (Reconnect), to attach to again; null for a new tab. */
     tmuxName: String? = null,
     /** The tab it replaces had tmux fail to start: plain shells only. */
@@ -118,7 +118,8 @@ class SshSession(
     val openedBy: SessionOpener = SessionOpener.OWNER,
     /** Only attach to the tmux session [tmuxName]: when it no longer runs the session ends ([sessionGone]) and nothing is created (no `new-session -A`). */
     attachOnly: Boolean = false,
-) {
+) : TerminalTab {
+
     /**
      * Only attach to the tmux session: when it no longer runs the session ends ([sessionGone]) and nothing is created (no `new-session -A`). An assistant's
      * session is attach-only from the moment its tmux session was created, so a reconnect after a drop never creates it again.
@@ -142,7 +143,7 @@ class SshSession(
     /** The owner opens an assistant session as a tab (it stays marked as the assistant's). Any thread. */
     fun show() { _shown.value = true }
 
-    val terminal = RemoteTerminal(terminalClient, historyRows = env.historyRows())
+    override val terminal = RemoteTerminal(terminalClient, historyRows = env.historyRows())
 
     /** The tab's tmux session; see [TabTmux]. */
     val tmux = TabTmux(env.tmuxNames, tmuxName, noTmux)
@@ -165,14 +166,14 @@ class SshSession(
         terminal.beforeWrite = { bytes, count -> if (copyMode.beforeWrite(bytes, count)) leaveCopyMode() }
     }
     private val _state = MutableStateFlow<SshState>(SshState.Connecting)
-    val state: StateFlow<SshState> = _state
+    override val state: StateFlow<SshState> = _state
 
     val title get() = "$user@$device"
 
     private val _tabName = MutableStateFlow(tabName)
 
     /** The name of the tab and who set it, null while it shows the automatic label. */
-    val tabName: StateFlow<TabName?> = _tabName
+    override val tabName: StateFlow<TabName?> = _tabName
 
     /** Serializes what is written to the store for this tab: each write applies the name as it is when it runs. */
     private val nameStore = Any()
@@ -233,7 +234,9 @@ class SshSession(
      * "new shell" bar has said its part. Not called for the terminal's own
      * replies to the remote side. Main thread.
      */
-    fun typed() {
+    override val pasteBracketed: Boolean get() = pasteBracketed(terminal.bracketedPaste, tmux.inUse)
+
+    override fun typed() {
         _newShell.value = false
         copyMode.ownerTyped()
     }
@@ -243,14 +246,19 @@ class SshSession(
      * it does not land in tmux's copy mode (see CopyModeGuard); bracketed if
      * the remote side asked for it. Main thread.
      */
-    fun paste(text: String): Boolean {
+    override fun paste(text: String): Boolean {
         if (closedByUser || _state.value != SshState.Open || !terminal.session.isRunning) return false
         typed()
         return terminal.paste(text)
     }
 
     /** No text, keys or credentials; exact authenticated client and terminal output generation. */
-    class PasteTarget internal constructor(internal val client: SSHClient, internal val input: RemoteTerminal.InputTarget)
+    class PasteTarget internal constructor(internal val client: SSHClient, internal val input: RemoteTerminal.InputTarget) : TerminalPasteTarget
+
+    override fun renameTerminal(name: String?) = rename(name)
+    override fun captureTerminalPasteTarget(): TerminalPasteTarget? = capturePasteTarget()
+    override fun pasteTerminal(text: String, destination: TerminalPasteTarget, enter: Boolean): Boolean =
+        destination is PasteTarget && paste(text, destination, enter)
 
     fun capturePasteTarget(): PasteTarget? {
         val client = openClient() ?: return null
@@ -454,7 +462,7 @@ class SshSession(
     })
 
     /** Tells the remote side the terminal's size (SSH `window-change`) once it has settled (about 100 ms). */
-    fun resize(columns: Int, rows: Int) = windowChange.request(columns, rows)
+    override fun resize(columns: Int, rows: Int) = windowChange.request(columns, rows)
 
     /**
      * The logged-in connection while the shell is open, for another channel
@@ -470,7 +478,7 @@ class SshSession(
      * connection) the session stays on the device.
      */
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-    fun close(reason: String = Texts.get(R.string.ssh_closed), endTmux: Boolean = false) {
+    override fun close(reason: String, endTmux: Boolean) {
         val closing = synchronized(lifecycle) {
             if (closedByUser) return
             val wasOpen = _state.value == SshState.Open

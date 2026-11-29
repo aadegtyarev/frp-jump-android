@@ -1778,9 +1778,14 @@
     <string name="wb_ssh_waiting">Ожидание соединения</string>
     <string name="wb_ssh_connected">WebSocket открылся</string>
     <string name="wb_ssh_bytes">Первое непустое двоичное сообщение WebSocket: %1$d байт</string>
-    <string name="wb_terminal_leave_title">Закрыть терминал?</string>
-    <string name="wb_terminal_leave_text">При выходе все сессии терминала WB Cloud будут закрыты.</string>
-    <string name="wb_terminal_connecting">Подключение…</string>
     <string name="wb_terminal_failed">Не удалось открыть терминал. Проверьте подключение и повторите попытку.</string>
-    <string name="wb_terminal_sign_in_failed">Не удалось войти по SSH. Проверьте имя пользователя и пароль контроллера.</string>
+    <string name="wb_terminal_sign_in_failed">Не удалось войти по SSH. Проверьте данные для входа на контроллер.</string>
+    <string name="wb_key_disclosure">Для входа закрытый ключ и пароль ключа будут отправлены шлюзу WB Cloud.</string>
+    <string name="wb_key_choose">Выбрать файл закрытого ключа</string>
+    <string name="wb_key_chosen">Закрытый ключ выбран · изменить</string>
+    <string name="wb_key_passphrase">Пароль ключа (необязательно)</string>
+    <string name="wb_key_invalid">Не удалось прочитать поддерживаемый закрытый ключ (не более 16 КиБ).</string>
+    <string name="wb_forget_password">Забыть сохранённый пароль</string>
+    <string name="wb_save_failed">Не удалось сохранить данные входа.</string>
+    <string name="wb_forget_failed">Не удалось забыть пароль.</string>
 </resources>

@@ -42,6 +42,7 @@ class FilesKeeperTest {
         assertFalse(keepsFiles(wb, listOf(SessionOn(wb, live = false))))
         assertFalse(keepsFiles(wb, listOf(SessionOn(other, live = true))))
         assertFalse(keepsFiles(null, listOf(SessionOn(wb, live = true))))
+        assertFalse(keepsFiles(wb, listOf(SessionOn(null, live = true))))
     }
 
     @Test

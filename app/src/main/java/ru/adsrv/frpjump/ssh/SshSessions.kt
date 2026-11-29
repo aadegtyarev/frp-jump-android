@@ -18,10 +18,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import net.schmizz.sshj.SSHClient
 import java.io.IOException
@@ -41,6 +41,10 @@ interface TerminalScreenListener {
 
     /** A multi-line paste into [session] with no bracketed paste: the screen asks before it goes. */
     fun onPasteAsk(session: SshSession, ask: PastePlan.Ask)
+
+    fun onTerminalPasteAsk(session: TerminalTab, ask: PastePlan.Ask) {
+        if (session is SshSession) onPasteAsk(session, ask)
+    }
 
     /** Paste with a picture and no text on the clipboard: the screen offers to send it to [session]'s device. */
     fun onPasteImage(session: SshSession) = Unit
@@ -63,7 +67,11 @@ class SshSessions(
     /** [ru.adsrv.frpjump.undo.PendingUndo.hidden]: a tab closed, or its tunnel disconnected, with Undo on screen does not reconnect. */
     hidden: Flow<Set<String>> = flowOf(emptySet()),
 ) {
-    /** Every session, the assistant's own included. */
+    private val tabs = MutableStateFlow<List<TerminalTab>>(emptyList())
+    private val _ownerTabs = MutableStateFlow<List<TerminalTab>>(emptyList())
+    val ownerTabs: StateFlow<List<TerminalTab>> = _ownerTabs
+
+    /** Every FRP session, the assistant's own included. */
     private val _all = MutableStateFlow<List<SshSession>>(emptyList())
 
     /** The sessions the owner has as tabs, as they change: the owner's own and the assistant's that the owner opened ([SshSession.shown]). */
@@ -77,13 +85,15 @@ class SshSessions(
     fun allNow(): List<SshSession> = _all.value
 
     /** Applies [change] to the list of every session, and publishes the owner's tabs from it. Main thread. */
-    private fun update(change: (List<SshSession>) -> List<SshSession>) {
-        _all.update(change)
+    private fun update(change: (List<TerminalTab>) -> List<TerminalTab>) {
+        tabs.value = change(tabs.value)
         publish()
     }
 
     private fun publish() {
+        _all.value = tabs.value.filterIsInstance<SshSession>()
         _sessions.value = _all.value.filter { it.shown.value }
+        _ownerTabs.value = tabs.value.filter { it !is SshSession || it.shown.value }
     }
     private var nextId = 1
 
@@ -95,18 +105,24 @@ class SshSessions(
 
     /** Every session as the connection rows count them: its tunnel, and whether it is still live; as it changes. */
     @OptIn(ExperimentalCoroutinesApi::class)
-    val through: Flow<List<SessionOn>> = _sessions
+    val through: Flow<List<SessionOn>> = _ownerTabs
         .flatMapLatest { list ->
             if (list.isEmpty()) {
                 flowOf(emptyList())
             } else {
-                combine(list.map { s -> combine(s.state, s.keyUsed) { state, key -> s.on(state, key) } }) { it.toList() }
+                combine(list.map { s ->
+                    if (s is SshSession) combine(s.state, s.keyUsed) { state, key -> s.on(state, key) }
+                    else s.state.map { state -> SessionOn(null, state !is SshState.Ended, SessionKind.TERMINAL, s.id) }
+                }) { it.toList() }
             }
         }
         .distinctUntilChanged()
 
     /** [through] as it is now. Main thread. */
-    fun throughNow(): List<SessionOn> = _sessions.value.map { it.on(it.state.value, it.keyUsed.value) }
+    fun throughNow(): List<SessionOn> = _ownerTabs.value.map {
+        if (it is SshSession) it.on(it.state.value, it.keyUsed.value)
+        else SessionOn(null, it.state.value !is SshState.Ended, SessionKind.TERMINAL, it.id)
+    }
 
     private fun SshSession.on(state: SshState, key: SshKeySlot?) = SessionOn(TunnelRef(profile, device, port), state !is SshState.Ended, SessionKind.TERMINAL, id, key)
 
@@ -122,7 +138,7 @@ class SshSessions(
 
     /** Record actual tab selection immediately, before another terminal input callback can run. */
     fun selectClipboardSource(id: Int?) {
-        clipboardSourceId = id?.takeIf { picked -> _all.value.any { it.id == picked } }
+        clipboardSourceId = id?.takeIf { picked -> tabs.value.any { it.id == picked } }
     }
 
     init {
@@ -170,6 +186,43 @@ class SshSessions(
         drafts.open(session.id)
         update { it + session }
         session.connect()
+        return session
+    }
+
+    /** Adds a WB tab; [opener] obtains a fresh grant and opens its channel once. */
+    fun openWb(target: ru.adsrv.frpjump.wbcloud.WbTerminalTarget, user: String,
+        opener: suspend () -> ru.adsrv.frpjump.wbcloud.WbTerminalSession,
+        onFailure: (WbTransport, Exception) -> Unit = { _, _ -> },
+        onAdmitted: (WbTransport) -> Unit = {},
+        access: Flow<Boolean> = flowOf(true),
+        replaceId: Int? = null,
+    ): WbTransport {
+        val old = replaceId?.let { replaced ->
+            checkNotNull(tabs.value.filterIsInstance<WbTransport>().firstOrNull {
+                it.id == replaced && it.target == target && it.state.value is SshState.Ended
+            })
+        }
+        val number = if (old != null && old.user == user) old.number else (tabs.value.filterIsInstance<WbTransport>()
+            .filter { it.target.profile == target.profile && it.target.organization == target.organization &&
+                it.target.serial == target.serial && it.user == user }
+            .maxOfOrNull { it.number } ?: 0) + 1
+        val id = nextId++
+        val session = WbTransport(id, target, user, number, ClientForScreen(),
+            canCopy = { selected -> clipboardSourceId == id && tabs.value.any { it.id == id && it.terminal.session === selected } },
+            historyRows = env.historyRows(), scope = scope, tabName = old?.tabName?.value)
+        drafts.open(session.id)
+        if (old == null) update { it + session }
+        else {
+            old.close()
+            drafts.close(old.id)
+            update { list -> list.map { if (it === old) session else it } }
+        }
+        session.open(opener, onAdmitted, onFailure)
+        scope.launch(Dispatchers.Main) {
+            combine(tabs, access) { current, allowed -> allowed && current.any { it === session } }
+                .first { !it }
+            if (tabs.value.any { it === session }) close(session.id)
+        }
         return session
     }
 
@@ -239,17 +292,17 @@ class SshSessions(
      * closing, Forget profile and the like keep it.
      */
     fun close(id: Int, reason: String = Texts.get(R.string.ssh_closed), endTmux: Boolean = false) {
-        val session = _all.value.firstOrNull { it.id == id } ?: return
+        val session = tabs.value.firstOrNull { it.id == id } ?: return
         session.close(reason, endTmux)
         drafts.close(id)
         update { list -> list.filter { it.id != id } }
     }
 
-    fun closeAll() = _all.value.forEach { close(it.id) }
+    fun closeAll() = tabs.value.forEach { close(it.id) }
 
     /** Closes the sessions of [profile] ("Forget profile"). */
     fun closeProfile(profile: String) {
-        _all.value.filter { it.profile == profile }.forEach { close(it.id) }
+        tabs.value.filter { it.profile == profile }.forEach { close(it.id) }
         // The profile is gone: what is remembered of its sessions (names, the assistant's own) goes with it.
         scope.launch(Dispatchers.IO) { env.tabNames.forgetProfile(profile) }
     }
@@ -418,6 +471,8 @@ class SshSessions(
 
         /** Explicit selection Copy remains unrestricted; accepted OSC copies use this same writer. */
         override fun onCopyTextToClipboard(session: TerminalSession, text: String?) {
+            val wb = tabs.value.firstOrNull { it is WbTransport && it.terminal.session === session }
+            if (wb != null && wb.id != clipboardSourceId) return
             if (text.isNullOrEmpty()) return
             val copied = text.take(MAX_COPY)
             try {
@@ -432,20 +487,24 @@ class SshSessions(
 
         override fun onPasteTextFromClipboard(session: TerminalSession?) {
             val manager = context.getSystemService(ClipboardManager::class.java)
-            val target = _all.value.firstOrNull { it.terminal.session === session } ?: return
-            // A picture's content URI is not text to paste: the screen offers to send the picture instead. Decided from the
-            // description alone, so the clip's content is not read until the owner confirms.
-            if (try { clipKind(manager.primaryClipDescription) } catch (e: RuntimeException) { ClipKind.NONE } == ClipKind.IMAGE) {
-                return listener?.onPasteImage(target) ?: Unit
+            val target = tabs.value.firstOrNull { it.terminal.session === session } ?: return
+            val kind = try { clipKind(manager.primaryClipDescription) } catch (e: RuntimeException) { ClipKind.NONE }
+            if (target is WbTransport && (target.id != clipboardSourceId || kind != ClipKind.TEXT)) return
+            if (kind == ClipKind.IMAGE) {
+                if (target is SshSession) listener?.onPasteImage(target)
+                return
             }
-            val clip = manager.primaryClip ?: return
-            val text = (0 until clip.itemCount).joinToString("") { clip.getItemAt(it).coerceToText(context) }
-            when (val plan = planPaste(text, pasteBracketed(target.terminal.bracketedPaste, target.tmux.inUse))) {
+            val clip = if (target is WbTransport) runCatching { manager.primaryClip }.getOrNull() else manager.primaryClip
+            clip ?: return
+            val text = if (target is WbTransport) {
+                (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).text?.toString() }.joinToString("")
+            } else (0 until clip.itemCount).joinToString("") { clip.getItemAt(it).coerceToText(context) }
+            when (val plan = planPaste(text, target.pasteBracketed)) {
                 // Nothing but spaces and line breaks: said, as the key's tap needs an answer.
                 null -> notices.show(Texts.get(R.string.terminal_clipboard_empty_notice), NoticeKind.INFO, key = PASTE_EMPTY_KEY)
                 is PastePlan.Paste -> target.paste(plan.text)
                 // No screen to ask on: nothing goes rather than lines that would run.
-                is PastePlan.Ask -> listener?.onPasteAsk(target, plan)
+                is PastePlan.Ask -> listener?.onTerminalPasteAsk(target, plan)
             }
         }
 
