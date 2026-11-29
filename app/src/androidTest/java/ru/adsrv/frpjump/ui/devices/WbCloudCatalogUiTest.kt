@@ -143,6 +143,30 @@ class WbCloudCatalogUiTest {
         compose.onNodeWithText("Склад").assertIsDisplayed()
     }
 
+    @Test fun webActionShowsOnlyForOnlineControllerAndCanCancel() {
+        var loading by mutableStateOf<String?>(null)
+        var selected: String? = null
+        compose.setContent {
+            CompositionLocalProvider(LocalContext provides localized, LocalConfiguration provides localized.resources.configuration) {
+                FrpJumpTheme(mode = ru.adsrv.frpjump.settings.ThemeMode.DARK) {
+                    WbDevicesContent(WbCatalogView(organizations = orgs, selected = north, controllers = rows),
+                        DevicesUiState(profile = "cloud"), profile, {}, {}, onSelect = {}, onRefresh = {},
+                        onMore = {}, onFilter = {}, onSignIn = {}, onFavorite = {}, webLoading = loading,
+                        onWeb = { selected = it.name; loading = it.name }, onCancelWeb = { loading = null })
+                }
+            }
+        }
+        compose.onAllNodesWithContentDescription(localized.getString(R.string.wb_web_open)).assertCountEquals(1)
+        capture("wb-web-action")
+        compose.onNodeWithContentDescription(localized.getString(R.string.wb_web_open)).performClick()
+        assertEquals("id-1", selected)
+        compose.onNodeWithContentDescription(localized.getString(R.string.cancel)).assertIsDisplayed()
+        compose.onNodeWithText(localized.getString(R.string.terminal_state_connecting)).assertIsDisplayed()
+        capture("wb-web-connecting")
+        compose.onNodeWithContentDescription(localized.getString(R.string.cancel)).performClick()
+        compose.onNodeWithContentDescription(localized.getString(R.string.wb_web_open)).assertIsDisplayed()
+    }
+
     private fun capture(name: String) {
         compose.waitForIdle()
         runCatching { InstrumentationRegistry.getInstrumentation().uiAutomation.waitForIdle(350, 3_000) }

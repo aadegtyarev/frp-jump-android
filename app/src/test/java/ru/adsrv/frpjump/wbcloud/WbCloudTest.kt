@@ -35,6 +35,52 @@ class WbCloudTest {
         return WbCloudApi("https://synthetic.invalid/".toHttpUrl(), client)
     }
 
+    @Test fun controllerWebUsesSessionAndPreservesCapability() = runBlocking {
+        val requests = mutableListOf<Request>()
+        val api = makeApi { request ->
+            requests += request
+            200 to """{"tunnelRedirectUrl":"https://wb-001.http.wirenboard.cloud/path?ticket=canary"}"""
+        }
+        val session = WbSession(Memory(), Box(), api)
+        session.saveInitial(WbIdentity("id", "synthetic@example.invalid"), WbTokens("access", "refresh"))
+        val target = WbCatalog(session, api).openWeb("profile", "WB-001", "Boiler")
+        assertEquals("/api/v1/controllers/WB-001/tcp-tunnels/http/", requests.single().url.encodedPath)
+        assertEquals("POST", requests.single().method)
+        assertEquals("Bearer access", requests.single().header("Authorization"))
+        assertEquals("https://wb-001.http.wirenboard.cloud/path?ticket=canary", target.url)
+        assertFalse(target.toString().contains("canary"))
+    }
+
+    @Test fun controllerWebPendingCanBeCancelled() = runBlocking {
+        val requested = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val api = makeApi { requested.complete(Unit); 200 to """{"tunnelRedirectUrl":null}""" }
+        val session = WbSession(Memory(), Box(), api)
+        session.saveInitial(WbIdentity("id", "synthetic@example.invalid"), WbTokens("access", "refresh"))
+        val job = launch { WbCatalog(session, api).openWeb("profile", "WB-001", "Boiler"); fail("opened pending tunnel") }
+        requested.await()
+        job.cancel()
+        job.join()
+        assertTrue(job.isCancelled)
+    }
+
+    @Test fun controllerWebExpiredSessionPromptsReauthentication() = runBlocking {
+        val api = makeApi { 401 to "{}" }
+        val session = WbSession(Memory(), Box(), api)
+        session.saveInitial(WbIdentity("id", "synthetic@example.invalid"), WbTokens("access", "refresh"))
+        val catalog = WbCatalog(session, api)
+        try { catalog.openWeb("profile", "WB-001", "Boiler"); fail() }
+        catch (_: WbReauthenticationRequired) { assertTrue(catalog.view.value.reauthentication) }
+    }
+
+    @Test fun controllerWebRejectsInvalidOrigins() {
+        val valid = "https://wb-001.http.wirenboard.cloud/path?ticket=canary"
+        assertTrue(validWbWebUrl("WB-001", valid))
+        for (value in listOf("", "http://wb-001.http.wirenboard.cloud/", "https://wb-001.http.wirenboard.cloud:444/", "https://wb-001.http.wirenboard.cloud.evil.invalid/", "https://@wb-001.http.wirenboard.cloud/", "https://u@wb-001.http.wirenboard.cloud/", "https://127.0.0.1/")) {
+            assertFalse(value, validWbWebUrl("WB-001", value))
+        }
+        assertFalse(validWbWebUrl("", valid))
+    }
+
     @Test fun secondFactorSignalIsSpecificAndErrorsAreSanitized() = runBlocking {
         val api = makeApi { 400 to """{"nonFieldErrors":["sensitive detail"]}""" }
         try { api.login("synthetic@example.invalid", "password-canary", null); fail() }

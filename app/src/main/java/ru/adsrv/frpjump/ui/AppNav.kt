@@ -99,6 +99,7 @@ internal object Routes {
     const val ASSISTANT_SETTINGS = "assistant/settings"
     const val STORAGE = "storage"
     const val REMOVED = "removed"
+    const val WB_WEB = "wb-web"
     const val WEB = "web/{profile}/{name}/{port}/{target}/{https}"
     const val TERMINAL = "terminal/{id}?ref={ref}"
     const val ASSISTANT_TUNNEL = "assistant-tunnel/{profile}/{connection}/{device}/{port}/{kind}/{https}"
@@ -127,6 +128,7 @@ internal object Routes {
 fun AppNav() {
     val app = LocalContext.current.applicationContext as FrpJumpApp
     val nav = rememberNavController()
+    var wbWebTarget by remember { mutableStateOf<ru.adsrv.frpjump.wbcloud.WbWebTarget?>(null) }
     val tabs = remember { MainTabMemory(app.getSharedPreferences("main_tab", Context.MODE_PRIVATE)) }
     RememberMainTab(nav, tabs)
     val removed by app.currentProfileRemoved.collectAsStateWithLifecycle(false)
@@ -298,6 +300,11 @@ fun AppNav() {
                         nav.openDeviceTunnels(profile, name)
                     },
                     onSettings = { nav.openSettings() },
+                    onCloudWeb = { target ->
+                        if (nav.currentDestination?.route == Routes.DEVICES && app.profiles.state.value.index.current == target.profile) {
+                            wbWebTarget = target; nav.navigate(Routes.WB_WEB)
+                        }
+                    },
                     onAskAssistant = if (assistantEnabledNow(app)) ({ profile, device ->
                         val name = ru.adsrv.frpjump.ui.connections.profileLabel(profile, profiles.associate { it.id to it.name })
                         nav.askAttachment(app, ru.adsrv.frpjump.assistant.chat.ChatAttachment("device", "${device.name}${device.label?.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()} · $name".take(256), profileId = profile, device = device.name))
@@ -398,6 +405,14 @@ fun AppNav() {
         composable(Routes.MQTT) { entry ->
             val id = entry.arguments?.getString("id")?.toIntOrNull() ?: 0
             MqttScreen(vm = viewModel { MqttViewModel(app, id) }, onBack = { nav.popBackStack() })
+        }
+        composable(Routes.WB_WEB) {
+            val target = wbWebTarget
+            if (target == null) LaunchedEffect(Unit) { nav.popBackStack() }
+            else {
+                DisposableEffect(target) { onDispose { if (wbWebTarget === target) wbWebTarget = null } }
+                WebScreen(target.profile, target.serial, 0, 443, true, onBack = { nav.popBackStack() }, cloud = target)
+            }
         }
         composable(Routes.WEB) { entry ->
             WebScreen(
