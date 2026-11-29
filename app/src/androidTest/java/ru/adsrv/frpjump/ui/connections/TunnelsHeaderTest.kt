@@ -5,6 +5,8 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -71,9 +73,10 @@ class TunnelsHeaderTest {
     private var count by mutableStateOf(2)
     private var busy by mutableStateOf(false)
     private var stopped = 0
+    private var settingsOpened = 0
 
     /** A 360 dp wide header, as on the narrowest phones; the font is the device's. */
-    private fun host(widthDp: Int = 360) = compose.setContent {
+    private fun host(widthDp: Int = 360, withDevice: Boolean = false) = compose.setContent {
         FrpJumpTheme {
             Box(Modifier.background(AppTheme.colors.ground).systemBarsPadding()) {
                 Box(Modifier.width(widthDp.dp)) {
@@ -83,6 +86,8 @@ class TunnelsHeaderTest {
                         focusOnOpen = false, onFocused = {},
                         scopeOn = onlyOn && count > 0, filterOn = onlyOn && count > 0, count = count,
                         onFilter = { onlyOn = it }, stopBusy = busy, onStopAll = { stopped++ },
+                        onSettings = { settingsOpened++ },
+                        deviceFilter = if (withDevice) { { Box(Modifier.size(48.dp).testTag("test_device_filter")) } } else null,
                     )
                 }
             }
@@ -98,7 +103,8 @@ class TunnelsHeaderTest {
         val capsule = bounds(TUNNELS_CAPSULE_TAG)
         val filter = bounds(TUNNELS_FILTER_TAG)
         val stop = bounds(TUNNELS_STOP_ALL_TAG)
-        compose.onNodeWithTag(ru.adsrv.frpjump.ui.SETTINGS_GEAR_TAG).assertDoesNotExist()
+        compose.onNodeWithTag(ru.adsrv.frpjump.ui.SETTINGS_GEAR_TAG).assertIsDisplayed().performClick()
+        assertEquals(1, settingsOpened)
         assertTrue("inside the 360 dp header: $search $capsule", capsule.right.value - search.left.value <= 360.5f)
         assertTrue("the pill is 36 dp or more: $search", search.height.value >= 35.5f)
         // The capsule is one container; its halves are side by side, each a touch target of 48 dp or more, in order.
@@ -111,7 +117,7 @@ class TunnelsHeaderTest {
             assertTrue("capsule reflows below search", capsule.top.value >= search.bottom.value - 1f)
         }
         // The name of the search is whole on the pill.
-        compose.onNodeWithText(text(R.string.connections_search_pill)).assertIsDisplayed()
+        assertTrue(compose.onNodeWithTag(TUNNELS_SEARCH_TAG).fetchSemanticsNode().config[SemanticsProperties.ContentDescription].single().contains(text(R.string.connections_search)))
         shot("tunnels-header")
         // The heading TalkBack lands on, invisible.
         val node = compose.onNodeWithTag(TUNNELS_HEADING_TAG).fetchSemanticsNode()
@@ -148,7 +154,7 @@ class TunnelsHeaderTest {
         assertEquals("shell", query)
         compose.onNodeWithTag(TUNNELS_SEARCH_FIELD_TAG).assertDoesNotExist()
         compose.onNodeWithTag(TUNNELS_SEARCH_TAG).assertIsDisplayed()
-        compose.onNodeWithText("shell").assertIsDisplayed()
+        assertTrue(compose.onNodeWithTag(TUNNELS_SEARCH_TAG).fetchSemanticsNode().config[SemanticsProperties.ContentDescription].single().contains("shell"))
         compose.onNodeWithTag(TUNNELS_FILTER_TAG).assertIsDisplayed()
     }
 
@@ -190,7 +196,21 @@ class TunnelsHeaderTest {
         assertEquals(before, bounds(TUNNELS_STOP_ALL_TAG))
         compose.onNodeWithTag(TUNNELS_STOP_ALL_TAG).performClick()
         assertEquals(1, stopped)
-        compose.onNodeWithTag(ru.adsrv.frpjump.ui.SETTINGS_GEAR_TAG).assertDoesNotExist()
+        compose.onNodeWithTag(ru.adsrv.frpjump.ui.SETTINGS_GEAR_TAG).assertIsDisplayed()
+    }
+
+    @Test fun narrowHeaderKeepsAllActionsOnOneRowAtNormalFont() {
+        host(288, withDevice = true)
+        val search = bounds(TUNNELS_SEARCH_TAG)
+        val capsule = bounds(TUNNELS_CAPSULE_TAG)
+        val gear = bounds(ru.adsrv.frpjump.ui.SETTINGS_GEAR_TAG)
+        val device = bounds("test_device_filter")
+        if (fontScale < 1.1f) {
+            assertTrue("controls share a row: $search $device $capsule $gear", near(search.cy(), device.cy()) && near(device.cy(), capsule.cy()) && near(capsule.cy(), gear.cy()))
+            assertTrue("controls do not overlap", search.right <= device.left && device.right <= capsule.left && capsule.right <= gear.left)
+            compose.onNodeWithText(text(R.string.connections_search_pill)).assertDoesNotExist()
+        }
+        shot("tunnels-header-narrow-settings")
     }
 
     private fun androidx.compose.ui.unit.DpRect.cy() = (top + bottom) / 2

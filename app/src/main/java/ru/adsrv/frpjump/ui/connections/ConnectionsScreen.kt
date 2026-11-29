@@ -28,8 +28,6 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import ru.adsrv.frpjump.ui.AppModalBottomSheet
 import ru.adsrv.frpjump.ui.SheetHeader
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import kotlinx.coroutines.Dispatchers
@@ -139,6 +137,7 @@ fun ConnectionsScreen(
     onOpenMqtt: (sessionId: Int) -> Unit,
     /** Opens the assistant chat with this draft (nothing is sent); null while the assistant is off: no such menu item and no such swipe. */
     onAskAssistant: ((ru.adsrv.frpjump.assistant.chat.ChatAttachment) -> Unit)? = null,
+    onSettings: () -> Unit,
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val sessions by vm.actions.sessions.collectAsStateWithLifecycle(emptyList())
@@ -162,7 +161,7 @@ fun ConnectionsScreen(
     ConnectionsContent(state, sessions, grants, ui, actions, scopeRequest, onScopeConsumed, onlyOn, setOnlyOn,
         onPull = vm::pull, onDisconnectAll = { done -> vm.actions.disconnectAll(done) },
         onDisconnectSelected = vm.actions::disconnectSelected, onForgetAssistant = vm.actions::forgetAssistant,
-        onAdd = { adding = it })
+        onAdd = { adding = it }, onSettings = onSettings)
     ConnectionDialogs(ui, vm.actions, existing = vm::connections, rows = state.rows, onOpenTerminal = onOpenTerminal, onOpenFiles = onOpenFiles)
     adding?.let { group ->
         val notificationsFirst = rememberNotificationsFirst()
@@ -183,6 +182,7 @@ internal fun ConnectionsContent(
     onlyOn: Boolean, setOnlyOn: (Boolean) -> Unit, onPull: () -> Unit,
     onDisconnectAll: (() -> Unit) -> Unit, onDisconnectSelected: (Set<ru.adsrv.frpjump.tunnel.TunnelRef>) -> Unit,
     onForgetAssistant: (ConnectionRow) -> Unit, onAdd: (DeviceGroup) -> Unit,
+    onSettings: () -> Unit,
 ) {
     val colors = AppTheme.colors
     val context = LocalContext.current
@@ -202,13 +202,7 @@ internal fun ConnectionsContent(
         focusManager.clearFocus()
     }
     BackHandler(enabled = searching) { closeSearch() }
-    val imeVisible = WindowInsets.isImeVisible
-    var sawSearchIme by remember { mutableStateOf(false) }
-    LaunchedEffect(searching, imeVisible) {
-        if (!searching) sawSearchIme = false
-        else if (imeVisible) sawSearchIme = true
-        else if (sawSearchIme) closeSearch()
-    }
+    ru.adsrv.frpjump.ui.CloseSearchOnImeDismiss(searching, closeSearch)
     var scope by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     var filterOpen by rememberSaveable { mutableStateOf(false) }
     var selected by rememberSaveable(stateSaver = listSaver(save = { it.toList() }, restore = { it.toSet() })) { mutableStateOf(setOf<String>()) }
@@ -259,6 +253,7 @@ internal fun ConnectionsContent(
                 if (scope.isEmpty() && query.isBlank()) { disconnecting = true; onDisconnectAll { disconnecting = false } }
                 else onDisconnectSelected(actionActive)
             },
+            onSettings = onSettings,
             deviceFilter = {
                 val scopedFilter = scope.isNotEmpty()
                 Row(

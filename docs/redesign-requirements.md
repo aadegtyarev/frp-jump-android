@@ -22,7 +22,7 @@ The numbered redesign rules live in the root [AGENTS.md](../AGENTS.md#redesign-r
 
 **Rule 9.** Make state suggest the next step: provide useful empty, loading and error states, retain input on save failure, distinguish status without color, and preserve accessibility, progress and safety feedback. Distinguish an empty collection from a search with no matches. Offer the recovery appropriate to the cause, and expose each interactive control’s name, role and state to accessibility services.
 
-**Rule 10.** General Settings opens from the gear on Devices; contextual paths such as the update announcement remain available. Back retains the invoking device profile and list.
+**Rule 10.** General Settings opens from the same gear on Devices, Tunnels, and Sessions. Contextual paths such as the update announcement remain available. Back returns to the invoking tab and retains its profile, search, filters and list position where applicable. See [Settings entry](design/tokens.md#settings-entry).
 
 **Rule 11.** Settings and bottom navigation open the same assistant chat. When off, hide bottom and contextual entries; Settings can open that chat with an explanation, disabled composer and a route back to assistant settings. Preserve history, drafts and lifecycle under the existing privacy guarantees.
 

@@ -5,11 +5,22 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.os.SystemClock
 import androidx.activity.ComponentActivity
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import androidx.lifecycle.viewmodel.compose.viewModel
+import ru.adsrv.frpjump.ui.Routes
+import ru.adsrv.frpjump.ui.openSettings
+import ru.adsrv.frpjump.ui.SETTINGS_GEAR_TAG
+import ru.adsrv.frpjump.ui.settings.SettingsScreen
+import ru.adsrv.frpjump.ui.settings.SettingsViewModel
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
@@ -111,6 +122,8 @@ class SessionsRedesignTest {
         compose.activity.resources.updateConfiguration(originalConfiguration, compose.activity.resources.displayMetrics)
     }
 
+    private var settingsOpened = 0
+
     private fun host(accept: Boolean = true) = compose.setContent {
         val locale = Locale.forLanguageTag(args.getString("chatLocale") ?: "en")
         val config = Configuration(compose.activity.resources.configuration).apply { setLocale(locale) }
@@ -118,7 +131,7 @@ class SessionsRedesignTest {
         CompositionLocalProvider(LocalContext provides localized, LocalConfiguration provides config, LocalActivityResultRegistryOwner provides compose.activity) {
             FrpJumpTheme(mode = ThemeMode.DARK) {
                 Box(Modifier.fillMaxSize().background(AppTheme.colors.ground)) {
-                    SessionsScreen(terminals, app.mqtt, pending.hidden, SessionCloser(pending, {}, {}), mapOf("work" to "crimson", "home" to "blue"), { opened = it }, {}, profileNames = mapOf("work" to "Работа", "home" to "Дом"), onAskAssistant = { asked = it; accept })
+                    SessionsScreen(terminals, app.mqtt, pending.hidden, SessionCloser(pending, {}, {}), mapOf("work" to "crimson", "home" to "blue"), { opened = it }, {}, profileNames = mapOf("work" to "Работа", "home" to "Дом"), onAskAssistant = { asked = it; accept }, onSettings = { settingsOpened++ })
                     NoticeHost(notices)
                 }
             }
@@ -154,6 +167,79 @@ class SessionsRedesignTest {
         compose.onNodeWithTag("sessions_ask_selected").performClick()
         compose.onNodeWithTag("sessions_selection").assertIsDisplayed()
         compose.runOnIdle { assertEquals(1, asked.size); assertEquals(1, asked.single().sessionId) }
+    }
+
+    @Test fun settingsBackKeepsSessionsQuery() {
+        compose.setContent {
+            FrpJumpTheme {
+                val nav = rememberNavController()
+                NavHost(nav, Routes.SESSIONS, modifier = Modifier.height(180.dp)) {
+                    composable(Routes.SESSIONS) {
+                        SessionsScreen(terminals, app.mqtt, pending.hidden, SessionCloser(pending, {}, {}), emptyMap(), {}, {}, onSettings = { nav.openSettings() })
+                    }
+                    composable(Routes.SETTINGS) {
+                        SettingsScreen(viewModel { SettingsViewModel(app) }, null, null, {}, {}, { nav.popBackStack() }, {})
+                    }
+                }
+            }
+        }
+        compose.onNodeWithTag("sessions_search").performTextInput("beelink")
+        compose.onNodeWithTag("sessions_search_back").performClick()
+        compose.onNodeWithTag("sessions_list").performScrollToNode(hasTestTag("sessions_terminal_2"))
+        val rowTop = compose.onNodeWithTag("sessions_terminal_2").getBoundsInRoot().top.value
+        compose.onNodeWithTag(SETTINGS_GEAR_TAG).performClick()
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.back)).assertIsDisplayed().performClick()
+        compose.onNodeWithTag("sessions_search").assertTextContains("beelink")
+        compose.onNodeWithTag("sessions_terminal_3").assertDoesNotExist()
+        assertEquals(rowTop, compose.onNodeWithTag("sessions_terminal_2").getBoundsInRoot().top.value, 1f)
+        compose.onNodeWithTag(SETTINGS_GEAR_TAG).performClick()
+        compose.onNodeWithContentDescription(compose.activity.getString(ru.adsrv.frpjump.R.string.back)).assertIsDisplayed()
+        compose.waitForIdle()
+        androidx.test.espresso.Espresso.pressBack()
+        compose.onNodeWithTag("sessions_search").assertTextContains("beelink")
+        shot("sessions-settings-return")
+    }
+
+    @Test fun keyboardBackRestoresSettingsGearAndKeepsQuery() {
+        host()
+        compose.onNodeWithTag("sessions_search").performClick().performTextInput("beelink")
+        compose.activityRule.scenario.onActivity { activity ->
+            androidx.core.view.WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+                .show(androidx.core.view.WindowInsetsCompat.Type.ime())
+        }
+        fun keyboardUp(): Boolean {
+            var up = false
+            compose.activityRule.scenario.onActivity {
+                up = androidx.core.view.ViewCompat.getRootWindowInsets(it.window.decorView)
+                    ?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime()) == true
+            }
+            return up
+        }
+        val deadline = SystemClock.uptimeMillis() + 5000
+        while (!keyboardUp() && SystemClock.uptimeMillis() < deadline) SystemClock.sleep(100)
+        assertTrue("the soft keyboard did not come up", keyboardUp())
+        shot("sessions-settings-ime")
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        val hideDeadline = SystemClock.uptimeMillis() + 5000
+        while (keyboardUp() && SystemClock.uptimeMillis() < hideDeadline) SystemClock.sleep(100)
+        assertTrue("Android Back did not hide the soft keyboard", !keyboardUp())
+        compose.onNodeWithTag(SETTINGS_GEAR_TAG).assertIsDisplayed()
+        compose.onNodeWithTag("sessions_search").assertTextContains("beelink")
+    }
+
+    @Test fun settingsGearYieldsToFocusedSearchAndSelection() {
+        host()
+        compose.onNodeWithTag(ru.adsrv.frpjump.ui.SETTINGS_GEAR_TAG).assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(1, settingsOpened) }
+        shot("sessions-settings-gear")
+        compose.onNodeWithTag("sessions_search").performTextInput("beelink")
+        compose.onNodeWithTag(ru.adsrv.frpjump.ui.SETTINGS_GEAR_TAG).assertDoesNotExist()
+        shot("sessions-settings-search")
+        compose.onNodeWithTag("sessions_search_back").assertIsDisplayed().performClick()
+        compose.onNodeWithTag(ru.adsrv.frpjump.ui.SETTINGS_GEAR_TAG).assertIsDisplayed()
+        compose.onNodeWithTag("sessions_terminal_1").performTouchInput { longClick() }
+        compose.onNodeWithTag("sessions_selection").assertIsDisplayed()
+        compose.onNodeWithTag(ru.adsrv.frpjump.ui.SETTINGS_GEAR_TAG).assertDoesNotExist()
     }
 
     @Test fun searchHintAndInputAreCenteredWithIcon() {

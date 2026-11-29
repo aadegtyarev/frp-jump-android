@@ -304,6 +304,7 @@ fun AppNav() {
                     vm = viewModel { ConnectionsViewModel(app) },
                     scopeRequest = scopeRequest,
                     onScopeConsumed = { entry.savedStateHandle[TUNNEL_SCOPE] = null },
+                    onSettings = { nav.openSettings() },
                     onOpenWeb = { nav.navigate(webRoute(it)) },
                     onOpenTerminal = { nav.navigate(Routes.terminal(it)) },
                     onOpenFiles = { nav.navigate(Routes.files(it)) },
@@ -316,6 +317,7 @@ fun AppNav() {
             val profilesState by app.profiles.state.collectAsStateWithLifecycle()
             TabFrame(Tab.SESSIONS, nav) {
                 SessionsScreen(
+                    onSettings = { nav.openSettings() },
                     terminals = app.ssh,
                     mqtt = app.mqtt,
                     hidden = app.pendingUndo.hidden,

@@ -66,7 +66,7 @@ For every redesign slice and its review. The full wording in [docs/redesign-requ
 7. Frequent actions in context, rare in menus. Show scope before bulk actions; keep the top Undo notice and irreversibility warnings. Show applied filters; clearing one keeps the others.
 8. Reuse FRP Jump's fonts, palette, glyphs, shapes, notices and forms. Before mocking an existing interaction, inspect its production component, strings and a render; build on it. Touch targets at least 48 × 48 dp.
 9. Useful empty, loading and error states; input survives save failure; status not by color alone; controls expose name, role, state.
-10. Settings opens from the gear on Devices; Back keeps profile and list.
+10. Settings opens from the same gear on Devices, Tunnels, and Sessions. Back keeps the invoking tab and its list state.
 11. One assistant chat for Settings and bottom navigation; when off, entries hidden, chat disabled with an explanation.
 12. Tunnels: one list across profiles; device filter is a bottom sheet with search, multiselect, count, one-tap reset.
 13. Tunnel form reused; SSH on port 22 by default.

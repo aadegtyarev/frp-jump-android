@@ -21,6 +21,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -53,6 +54,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
@@ -74,6 +76,7 @@ import ru.adsrv.frpjump.ui.AppTheme
 import ru.adsrv.frpjump.ui.LocalAppLocked
 import ru.adsrv.frpjump.ui.PowerGlyph
 import ru.adsrv.frpjump.ui.SearchGlyph
+import ru.adsrv.frpjump.ui.SettingsGear
 
 const val TUNNELS_HEADING_TAG = "tunnels_heading"
 const val TUNNELS_SEARCH_TAG = "tunnels_search"
@@ -84,12 +87,7 @@ const val TUNNELS_FILTER_TAG = "tunnels_filter"
 const val TUNNELS_STOP_ALL_TAG = "tunnels_stop_all"
 const val TUNNELS_CAPSULE_TAG = "tunnels_capsule"
 
-/**
- * The room the collapsed search keeps in the header's one row: 130 dp at 100% font, growing with the size body text really has (system
- * font scaling is not linear, so the measured size of 16 sp is used, not the scale), so a large font wraps the header.
- */
 internal val TunnelsControlRadius = ru.adsrv.frpjump.ui.HeaderControlRadius
-private const val SEARCH_ROOM_DP = 130
 
 /**
  * The Tunnels tab's header, with no visible title (the bottom bar names the tab; TalkBack gets an invisible heading).
@@ -117,6 +115,7 @@ fun TunnelsHeader(
     onStopAll: () -> Unit,
     modifier: Modifier = Modifier,
     deviceFilter: (@Composable () -> Unit)? = null,
+    onSettings: () -> Unit,
 ) {
     val title = stringResource(R.string.tab_connections)
     Box(modifier.fillMaxWidth()) {
@@ -129,35 +128,40 @@ fun TunnelsHeader(
                 search = { SearchPill(query, onOpenSearch) },
                 capsule = { OnCapsule(filterOn, count, onFilter, stopBusy, onStopAll) },
                 deviceFilter = deviceFilter,
+                settings = { SettingsGear(framed = true, onClick = onSettings) },
             )
         }
     }
 }
 
-/** Lays search and the capsule on one row when there is room, otherwise reflows the capsule below. */
+/** Keeps the controls on one row when the compact search fits, reflowing at large fonts or widths. */
 @Composable
-private fun HeaderRows(search: @Composable () -> Unit, capsule: @Composable () -> Unit, deviceFilter: (@Composable () -> Unit)?) {
-    Layout(content = { search(); capsule(); deviceFilter?.invoke() }, modifier = Modifier.fillMaxWidth()) { measurables, constraints ->
+private fun HeaderRows(search: @Composable () -> Unit, capsule: @Composable () -> Unit, deviceFilter: (@Composable () -> Unit)?, settings: @Composable () -> Unit) {
+    Layout(content = { search(); capsule(); deviceFilter?.invoke(); settings() }, modifier = Modifier.fillMaxWidth()) { measurables, constraints ->
         val maxWidth = constraints.maxWidth
         val gap = 8.dp.roundToPx()
         val capsuleItem = measurables[1].measure(Constraints(maxWidth = maxWidth))
-        val filterItem = measurables.getOrNull(2)?.measure(Constraints(maxWidth = maxWidth))
+        val filterItem = if (deviceFilter != null) measurables[2].measure(Constraints(maxWidth = maxWidth)) else null
+        val gear = measurables.last().measure(Constraints(maxWidth = maxWidth))
         val filterWidth = filterItem?.let { it.width + gap } ?: 0
-        val searchWants = ((if (deviceFilter == null) SEARCH_ROOM_DP else 96).dp.toPx() * (16.sp.toPx() / 16.dp.toPx())).roundToInt()
-        if (searchWants + filterWidth + capsuleItem.width + gap <= maxWidth) {
-            val searchItem = measurables[0].measure(Constraints.fixedWidth((maxWidth - filterWidth - capsuleItem.width - gap).coerceAtLeast(0)))
-            val height = maxOf(searchItem.height, capsuleItem.height, filterItem?.height ?: 0)
+        val searchWants = (48.dp.toPx() * (16.sp.toPx() / 16.dp.toPx())).roundToInt()
+        val available = maxWidth - filterWidth - capsuleItem.width - gear.width - 2 * gap
+        if (available >= searchWants) {
+            val searchItem = measurables[0].measure(Constraints.fixedWidth(available))
+            val height = maxOf(searchItem.height, capsuleItem.height, filterItem?.height ?: 0, gear.height)
             layout(maxWidth, height) {
                 searchItem.placeRelative(0, (height - searchItem.height) / 2)
                 filterItem?.placeRelative(searchItem.width + gap, (height - filterItem.height) / 2)
                 capsuleItem.placeRelative(searchItem.width + gap + filterWidth, (height - capsuleItem.height) / 2)
+                gear.placeRelative(maxWidth - gear.width, (height - gear.height) / 2)
             }
         } else {
-            val searchItem = measurables[0].measure(Constraints.fixedWidth((maxWidth - filterWidth).coerceAtLeast(0)))
-            val firstHeight = maxOf(searchItem.height, filterItem?.height ?: 0)
+            val searchItem = measurables[0].measure(Constraints.fixedWidth((maxWidth - filterWidth - gear.width - gap).coerceAtLeast(0)))
+            val firstHeight = maxOf(searchItem.height, filterItem?.height ?: 0, gear.height)
             layout(maxWidth, firstHeight + capsuleItem.height) {
-                searchItem.placeRelative(0, 0)
-                filterItem?.placeRelative(searchItem.width + gap, 0)
+                searchItem.placeRelative(0, (firstHeight - searchItem.height) / 2)
+                filterItem?.placeRelative(searchItem.width + gap, (firstHeight - filterItem.height) / 2)
+                gear.placeRelative(maxWidth - gear.width, (firstHeight - gear.height) / 2)
                 capsuleItem.placeRelative(0, firstHeight)
             }
         }
@@ -169,15 +173,16 @@ private fun HeaderRows(search: @Composable () -> Unit, capsule: @Composable () -
 private fun SearchPill(query: String, onClick: () -> Unit) {
     val colors = AppTheme.colors
     val label = stringResource(R.string.connections_search)
-    Box(
+    BoxWithConstraints(
         Modifier
-            .heightIn(min = 44.dp)
+            .heightIn(min = 48.dp)
             .testTag(TUNNELS_SEARCH_TAG)
             .clip(RoundedCornerShape(TunnelsControlRadius))
             .clickable(role = Role.Button, onClickLabel = label, onClick = onClick)
             .semantics { contentDescription = if (query.isBlank()) label else "$label: $query" },
         contentAlignment = Alignment.CenterStart,
     ) {
+        val labelFits = with(LocalDensity.current) { maxWidth.toPx() >= 120.dp.toPx() * (16.sp.toPx() / 16.dp.toPx()) }
         Row(
             Modifier
                 .heightIn(min = 38.dp)
@@ -187,10 +192,10 @@ private fun SearchPill(query: String, onClick: () -> Unit) {
                 .border(1.dp, colors.outline, RoundedCornerShape(TunnelsControlRadius))
                 .padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = if (labelFits) Arrangement.spacedBy(8.dp) else Arrangement.Center,
         ) {
             Icon(SearchGlyph, contentDescription = null, tint = colors.muted, modifier = Modifier.size(18.dp))
-            Text(query.ifBlank { stringResource(R.string.connections_search_pill) }, fontSize = 15.sp, color = if (query.isBlank()) colors.muted else colors.ink, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            if (labelFits) Text(query.ifBlank { stringResource(R.string.connections_search_pill) }, fontSize = 15.sp, color = if (query.isBlank()) colors.muted else colors.ink, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         }
     }
 }
