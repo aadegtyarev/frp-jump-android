@@ -4,7 +4,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
-enum class WbWebKind(internal val service: String) { HOME_UI("http"), SSH_PROBE("ssh") }
+enum class WbWebKind(internal val service: String) { HOME_UI("http"), SSH_PROBE("ssh"), SSH_TERMINAL("ssh") }
+
+data class WbTerminalTarget(val profile: String, val organization: String, val controller: String, val serial: String, val title: String)
 
 class WbWebTarget internal constructor(val profile: String, val serial: String, val title: String, internal val url: String, val kind: WbWebKind = WbWebKind.HOME_UI) {
     init { require(validWbWebUrl(serial, url, kind)) }

@@ -283,6 +283,8 @@ fun ExtraKeys(
     canOfferImage: Boolean = false,
     /** Long press on Paste: the same photo picker as the menu's Insert image; reachable only while [canOfferImage]. */
     onInsertImage: () -> Unit = {},
+    offerTextMode: Boolean = true,
+    showImageHint: Boolean = true,
 ) {
     val colors = AppTheme.colors
     val keyboard = WindowInsets.isImeVisible
@@ -319,7 +321,7 @@ fun ExtraKeys(
             Box(Modifier.fillMaxWidth()) {
                 Row(Modifier.testTag("terminal_main_keys"), horizontalArrangement = Arrangement.spacedBy(ROW_GAP)) {
                     Key(ExtraKey.CTRL_C, modifiers, onKey)
-                    PasteKey(onPaste, canOfferImage, onInsertImage)
+                    PasteKey(onPaste, canOfferImage, onInsertImage, showImageHint)
                     ROW_KEYS.forEach { key -> Key(key, modifiers, onKey) }
                     val label = stringResource(R.string.terminal_keyboard)
                     KeyBox(
@@ -327,8 +329,8 @@ fun ExtraKeys(
                             .combinedClickable(
                                 role = Role.Button,
                                 onClick = { onKeyboard(!keyboard) },
-                                onLongClickLabel = textLabel,
-                                onLongClick = { expanded = false; onTextMode(true) },
+                                onLongClickLabel = textLabel.takeIf { offerTextMode },
+                                onLongClick = if (offerTextMode) ({ expanded = false; onTextMode(true) }) else null,
                             ),
                         if (keyboard) colors.accent else colors.termKey,
                     ) {
@@ -342,7 +344,7 @@ fun ExtraKeys(
                                 }
                                 drawLine(tint, Offset(8*u, 16*u), Offset(16*u, 16*u), 1.5f*u)
                             }
-                            Icon(Icons.Filled.Edit, contentDescription = null,
+                            if (offerTextMode) Icon(Icons.Filled.Edit, contentDescription = null,
                                 modifier = Modifier.size(10.dp).align(Alignment.TopEnd), tint = tint)
                         }
                     }
@@ -414,7 +416,7 @@ private fun ExtraRows(modifiers: Modifiers, onKey: (ExtraKey) -> Unit, fn: Boole
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun RowScope.PasteKey(onPaste: () -> Unit, canOfferImage: Boolean, onInsertImage: () -> Unit) {
+private fun RowScope.PasteKey(onPaste: () -> Unit, canOfferImage: Boolean, onInsertImage: () -> Unit, showImageHint: Boolean) {
     val colors = AppTheme.colors
     val kind = clipboardKind()
     val canPaste = kind == ClipKind.TEXT || (kind == ClipKind.IMAGE && canOfferImage)
@@ -454,7 +456,7 @@ private fun RowScope.PasteKey(onPaste: () -> Unit, canOfferImage: Boolean, onIns
         Box(Modifier.size(PASTE_MARK_SIZE), contentAlignment = Alignment.Center) {
             Icon(PasteGlyph, contentDescription = null, tint = if (canPaste) colors.onTerm else colors.termMuted,
                 modifier = Modifier.size(18.dp).align(Alignment.BottomStart).testTag("terminal_paste_glyph"))
-            Icon(ImageGlyph, contentDescription = null, tint = if (canOfferImage) colors.onTerm else colors.onTerm.copy(alpha = HINT_DISABLED_ALPHA),
+            if (showImageHint) Icon(ImageGlyph, contentDescription = null, tint = if (canOfferImage) colors.onTerm else colors.onTerm.copy(alpha = HINT_DISABLED_ALPHA),
                 modifier = Modifier.size(PASTE_HINT_SIZE).align(Alignment.TopEnd).testTag("terminal_paste_hint"))
         }
     }

@@ -47,7 +47,7 @@ import ru.adsrv.frpjump.wbcloud.WbCatalogView
 
 @Composable
 internal fun WbDevicesScreen(vm: DevicesViewModel, profileId: String, catalog: WbCatalog, view: WbCatalogView, state: DevicesUiState,
-    profiles: List<ProfileItem>, onProfiles: () -> Unit, onSettings: () -> Unit, onAsk: ((String, DeviceRow) -> Unit)?, onWeb: (WbWebTarget) -> Unit) {
+    profiles: List<ProfileItem>, onProfiles: () -> Unit, onSettings: () -> Unit, onAsk: ((String, DeviceRow) -> Unit)?, onWeb: (WbWebTarget) -> Unit, onTerminal: (ru.adsrv.frpjump.wbcloud.WbTerminalTarget) -> Unit) {
     var signingIn by remember(catalog) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
@@ -112,7 +112,17 @@ internal fun WbDevicesScreen(vm: DevicesViewModel, profileId: String, catalog: W
         onMore = { paging = scope.launch { catalog.more() } },
         onFilter = { vm.loadCloudFiltered(catalog) }, onSignIn = { signingIn = true },
         onFavorite = { id -> if (state.profile == profileId) vm.toggleFavorite(profileId, id) { error -> if (error != null) scope.launch { snackbar.showSnackbar(error) } } },
-        snackbar = snackbar, webLoading = webLoading, onWeb = { openWeb(it, WbWebKind.HOME_UI) }, onSshProbe = { openWeb(it, WbWebKind.SSH_PROBE) }, onCancelWeb = ::cancelWeb,
+        snackbar = snackbar, webLoading = webLoading, onWeb = { openWeb(it, WbWebKind.HOME_UI) }, onSshProbe = { openWeb(it, WbWebKind.SSH_PROBE) }, onTerminal = { row ->
+            cancelWeb()
+            snackbar.currentSnackbarData?.dismiss()
+            val serial = row.serialNumber
+            val organization = view.selected?.id
+            val latest = catalog.view.value
+            if (state.profile == profileId && serial != null && organization != null && latest.selected?.id == organization &&
+                latest.controllers.orEmpty().any { it.name == row.name && it.serialNumber == serial && it.online && !it.stale }) {
+                onTerminal(ru.adsrv.frpjump.wbcloud.WbTerminalTarget(profileId, organization, row.name, serial, row.label?.takeIf { it.isNotBlank() } ?: serial))
+            }
+        }, onCancelWeb = ::cancelWeb,
         onAsk = onAsk?.let { ask -> { row -> if (state.profile == profileId) ask(profileId, row) } })
 }
 
@@ -123,7 +133,7 @@ internal fun WbDevicesContent(view: WbCatalogView, state: DevicesUiState, curren
     onSelect: (ru.adsrv.frpjump.wbcloud.WbOrganization?) -> Unit,
     onRefresh: () -> Unit, onMore: () -> Unit, onFilter: suspend () -> Unit, onSignIn: () -> Unit,
     onFavorite: (String) -> Unit, onAsk: ((DeviceRow) -> Unit)? = null, snackbar: SnackbarHostState = remember { SnackbarHostState() },
-    webLoading: String? = null, onWeb: ((DeviceRow) -> Unit)? = null, onSshProbe: ((DeviceRow) -> Unit)? = null, onCancelWeb: () -> Unit = {}) {
+    webLoading: String? = null, onWeb: ((DeviceRow) -> Unit)? = null, onSshProbe: ((DeviceRow) -> Unit)? = null, onTerminal: ((DeviceRow) -> Unit)? = null, onCancelWeb: () -> Unit = {}) {
     var query by rememberSaveable(view.selected?.id) { mutableStateOf("") }
     var online by rememberSaveable(view.selected?.id) { mutableStateOf(false) }
     var searching by rememberSaveable(view.selected?.id) { mutableStateOf(false) }
@@ -180,7 +190,7 @@ internal fun WbDevicesContent(view: WbCatalogView, state: DevicesUiState, curren
             } else {
                 DeviceRows(state.copy(devices = view.controllers, refreshing = view.loading), query, online, { online = false }, open,
                     onPull = onRefresh, onOpen = null, onEdit = { _, _ -> },
-                    onFavorite = onFavorite, onAsk = onAsk, webLoading = webLoading, onWeb = onWeb, onSshProbe = onSshProbe, onCancelWeb = onCancelWeb,
+                    onFavorite = onFavorite, onAsk = onAsk, webLoading = webLoading, onWeb = onWeb, onSshProbe = onSshProbe, onTerminal = onTerminal, onCancelWeb = onCancelWeb,
                     onMore = if (view.nextPage != null && !view.loading && view.error == null && query.isBlank() && !online) onMore else null)
             }
         }

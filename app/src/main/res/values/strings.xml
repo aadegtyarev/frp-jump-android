@@ -1725,4 +1725,9 @@
     <string name="wb_ssh_waiting">Waiting for connection</string>
     <string name="wb_ssh_connected">WebSocket opened</string>
     <string name="wb_ssh_bytes">First nonempty binary WebSocket message: %1$d bytes</string>
+    <string name="wb_terminal_leave_title">Close terminal?</string>
+    <string name="wb_terminal_leave_text">Leaving closes all WB Cloud terminal sessions.</string>
+    <string name="wb_terminal_connecting">Connecting…</string>
+    <string name="wb_terminal_failed">Could not open terminal. Check the connection and try again.</string>
+    <string name="wb_terminal_sign_in_failed">Could not sign in over SSH. Check the controller username and password.</string>
 </resources>

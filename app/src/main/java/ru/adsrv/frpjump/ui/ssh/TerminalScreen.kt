@@ -348,7 +348,11 @@ fun TerminalScreen(
     LaunchedEffect(selected.id) { linkAsk.value = null; linksList.value = null }
     val input = remember {
         TerminalInput(context, TerminalView(context, null).apply { isFocusable = true; isFocusableInTouchMode = true }).apply {
-            terminal.setTerminalViewClient(ViewClient(this, { current.value }, modifiers, sessions))
+            terminal.setTerminalViewClient(ViewClient(this, modifiers,
+                onScaleStep = { step -> sessions.fontSize.value = (sessions.fontSize.value + step).coerceIn(MIN_FONT_SP, MAX_FONT_SP) },
+                onTyped = { current.value.typed() },
+                onResize = { current.value.let { s -> if (terminal.currentSession === s.terminal.session) s.resize(s.terminal.columns, s.terminal.rows) } },
+            ))
             onTap = TerminalTap(terminal, { current.value }, ::showKeyboard, onLink = { linkAsk.value = it })::onTap
             // TalkBack: its touch exploration leaves taps alone, so the links are reached by an action on the terminal, there only
             // while the screen has a link.
@@ -962,27 +966,30 @@ private fun statusLine(session: SshSession, state: SshState): String = session.u
     is SshState.Ended -> stringResource(R.string.terminal_state_ended)
 }
 
-private fun spToPx(context: Context, sp: Int): Int =
+internal fun spToPx(context: Context, sp: Int): Int =
     TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sp.toFloat(), context.resources.displayMetrics).toInt()
 
 /** Glue between the Termux view and the app: keyboard, sticky modifiers, pinch zoom, resize. */
-private class ViewClient(
+internal class ViewClient(
     private val input: TerminalInput,
-    private val session: () -> SshSession,
     private val modifiers: Modifiers,
-    private val sessions: SshSessions,
+    private val onScaleStep: (Int) -> Unit,
+    private val onTyped: () -> Unit,
+    private val onResize: () -> Unit,
+    private val locked: () -> Boolean = { false },
+    private val logMessages: Boolean = true,
 ) : TerminalViewClient {
     override fun onScale(scale: Float): Float {
         // Pinch: step the shared font size once the gesture has scaled ~20 %.
         if (scale < 0.8f || scale > 1.2f) {
             val step = if (scale > 1f) 1 else -1
-            sessions.fontSize.value = (sessions.fontSize.value + step).coerceIn(MIN_FONT_SP, MAX_FONT_SP)
+            onScaleStep(step)
             return 1f
         }
         return scale
     }
 
-    override fun onSingleTapUp(e: MotionEvent) = input.showKeyboard()
+    override fun onSingleTapUp(e: MotionEvent) { if (!locked()) input.showKeyboard() }
 
     override fun shouldBackButtonBeMappedToEscape() = false
 
@@ -996,11 +1003,11 @@ private class ViewClient(
 
     // The owner's own input (not the terminal's replies to the remote side) ends the "new shell" bar.
     override fun onKeyDown(keyCode: Int, e: KeyEvent, session: TerminalSession): Boolean {
-        session().typed()
-        return false
+        onTyped()
+        return locked()
     }
 
-    override fun onKeyUp(keyCode: Int, e: KeyEvent) = false
+    override fun onKeyUp(keyCode: Int, e: KeyEvent) = locked()
 
     override fun onLongPress(event: MotionEvent) = false
 
@@ -1014,22 +1021,21 @@ private class ViewClient(
     override fun readFnKey() = false
 
     override fun onCodePoint(codePoint: Int, ctrlDown: Boolean, session: TerminalSession): Boolean {
-        session().typed()
-        return false
+        onTyped()
+        return locked()
     }
 
     /** The grid was (re)measured: tell the remote side. */
     override fun onEmulatorSet() {
-        val s = session()
-        if (input.terminal.currentSession === s.terminal.session) s.resize(s.terminal.columns, s.terminal.rows)
+        onResize()
     }
 
     override fun logError(tag: String?, message: String?) {
-        Log.e(tag ?: TAG, message.orEmpty())
+        if (logMessages) Log.e(tag ?: TAG, message.orEmpty())
     }
 
     override fun logWarn(tag: String?, message: String?) {
-        Log.w(tag ?: TAG, message.orEmpty())
+        if (logMessages) Log.w(tag ?: TAG, message.orEmpty())
     }
 
     override fun logInfo(tag: String?, message: String?) = Unit
@@ -1039,11 +1045,11 @@ private class ViewClient(
     override fun logVerbose(tag: String?, message: String?) = Unit
 
     override fun logStackTraceWithMessage(tag: String?, message: String?, e: Exception?) {
-        Log.w(tag ?: TAG, message.orEmpty(), e)
+        if (logMessages) Log.w(tag ?: TAG, message.orEmpty(), e)
     }
 
     override fun logStackTrace(tag: String?, e: Exception?) {
-        Log.w(tag ?: TAG, e)
+        if (logMessages) Log.w(tag ?: TAG, e)
     }
 
     private companion object {

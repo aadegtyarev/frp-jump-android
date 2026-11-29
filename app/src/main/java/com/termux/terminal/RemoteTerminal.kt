@@ -21,7 +21,7 @@ import kotlin.concurrent.thread
  *
  * Construct on the main thread: the session's handler binds to its looper.
  */
-class RemoteTerminal(client: TerminalSessionClient, columns: Int = 80, rows: Int = 24, val historyRows: Int = DEFAULT_TERMINAL_HISTORY_ROWS) {
+class RemoteTerminal(client: TerminalSessionClient, columns: Int = 80, rows: Int = 24, val historyRows: Int = DEFAULT_TERMINAL_HISTORY_ROWS, private val allowRemotePaste: Boolean = true) {
     val session = TerminalSession("/system/bin/false", "/", arrayOf(), arrayOf(), historyRows, client)
     /**
      * Writes local notes in order. Its one thread is a daemon and ends after
@@ -42,7 +42,7 @@ class RemoteTerminal(client: TerminalSessionClient, columns: Int = 80, rows: Int
                 if (client is RemoteClipboardClient) client.onRemoteCopy(session, text)
                 else session.onCopyTextToClipboard(text)
             }
-            override fun onPasteTextFromClipboard() = session.onPasteTextFromClipboard()
+            override fun onPasteTextFromClipboard() { if (allowRemotePaste) session.onPasteTextFromClipboard() }
             override fun onBell() = session.onBell()
             override fun onColorsChanged() = session.onColorsChanged()
         }
