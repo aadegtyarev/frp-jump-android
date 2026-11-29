@@ -85,6 +85,7 @@ class EnrollViewModel(
         viewModelScope.launch {
             val profile = profiles.state.value.index.currentProfile ?: return@launch
             // Storage and the Keystore: off the main thread.
+            if (profile.provider != "frp") return@launch
             val empty = withContext(Dispatchers.IO) {
                 profiles.savedCredentials(profile.id)?.state() is StoredEnrollment.NotEnrolled
             }

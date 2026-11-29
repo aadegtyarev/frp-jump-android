@@ -62,8 +62,18 @@ import ru.adsrv.frpjump.ui.profiles.ProfileNameField
  * and there is nothing to go back to.
  */
 @Composable
-fun EnrollScreen(vm: EnrollViewModel, onEnrolled: () -> Unit, onBack: (() -> Unit)?, onOtherProfiles: (() -> Unit)? = null) {
+fun EnrollScreen(vm: EnrollViewModel, onEnrolled: () -> Unit, onBack: (() -> Unit)?, onOtherProfiles: (() -> Unit)? = null, chooseProvider: Boolean = false) {
     val state by vm.state.collectAsStateWithLifecycle()
+    var provider by rememberSaveable { mutableStateOf(if (chooseProvider) "" else "frp") }
+    if (provider.isEmpty()) {
+        ProviderChoice(onFrp = { provider = "frp" }, onCloud = { provider = "cloud" }, onBack = onBack)
+        return
+    }
+    if (provider == "cloud") {
+        WbSignIn(onBack = { provider = "" }, onDone = onEnrolled)
+        return
+    }
+    androidx.activity.compose.BackHandler(enabled = chooseProvider) { provider = "" }
     var scanning by rememberSaveable { mutableStateOf(false) }
     // Restored after the camera was taken away in the settings: back to the form.
     val context = LocalContext.current
@@ -80,7 +90,7 @@ fun EnrollScreen(vm: EnrollViewModel, onEnrolled: () -> Unit, onBack: (() -> Uni
         action = stringResource(if (state.pendingActivation != null) R.string.connection_retry_start else R.string.enroll_submit),
         busy = state.busy,
         onAction = { vm.submit(onEnrolled) },
-        onBack = onBack,
+        onBack = if (chooseProvider) ({ provider = "" }) else onBack,
         actionEnabled = state.pendingActivation != null || state.text.isNotBlank(),
     ) {
         state.notice?.let { Text(it, fontSize = 14.sp, color = AppTheme.colors.ink) }

@@ -169,6 +169,8 @@ private fun ProfileRow(
                     val sub = when {
                         item.activationPending -> stringResource(R.string.connection_pending)
                         item.removed -> stringResource(R.string.profile_removed_sub)
+                        item.reauthentication -> stringResource(R.string.wb_sign_in_again)
+                        item.cloud && item.server != null -> item.server.deviceName
                         item.server != null -> stringResource(R.string.profile_server, item.server.host, item.server.deviceName)
                         item.serverLoaded -> stringResource(R.string.profile_not_enrolled)
                         else -> null
@@ -275,6 +277,7 @@ fun ForgetProfileDialog(item: ProfileItem, busyElsewhere: Boolean, onConfirm: ()
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     when {
+                        item.cloud -> stringResource(R.string.forget_text_local)
                         server == null -> stringResource(R.string.forget_text_local)
                         item.removed -> stringResource(R.string.forget_text_removed, server.host)
                         else -> stringResource(R.string.forget_text, server.deviceName, server.host)

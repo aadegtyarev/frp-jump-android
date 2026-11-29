@@ -1,0 +1,192 @@
+package ru.adsrv.frpjump.wbcloud
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
+import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import ru.adsrv.frpjump.devices.DeviceList
+import ru.adsrv.frpjump.devices.DeviceRow
+import ru.adsrv.frpjump.devices.DeviceSource
+import ru.adsrv.frpjump.devices.DisplayChange
+import ru.adsrv.frpjump.errors.DomainError
+import java.io.IOException
+import java.time.Instant
+
+data class WbCatalogView(
+    val organizations: List<WbOrganization>? = null,
+    val selected: WbOrganization? = null,
+    val controllers: List<DeviceRow>? = null,
+    val nextPage: Int? = null,
+    val loading: Boolean = false,
+    val reauthentication: Boolean = false,
+    val error: DomainError? = null,
+    val refreshVersion: Long = 0,
+    val counts: Map<String, Int> = emptyMap(),
+)
+
+/** One cloud catalog, shared by Devices and profile information. */
+class WbCatalog(private val session: WbSession, private val api: WbCloudApi) : DeviceSource {
+    private val _state = MutableStateFlow(DeviceList())
+    override val state: StateFlow<DeviceList> = _state
+    private val _view = MutableStateFlow(WbCatalogView())
+    val view: StateFlow<WbCatalogView> = _view
+    private val lock = Mutex()
+    private val selectionVersion = AtomicLong()
+    private val loaded = linkedMapOf<String, List<DeviceRow>>()
+    private val marks = mutableSetOf<Any>()
+    override val wanted: Boolean get() = synchronized(marks) { marks.isNotEmpty() }
+    override fun want(screen: Any, on: Boolean) { synchronized(marks) { if (on) marks.add(screen) else marks.remove(screen) } }
+    override suspend fun restore() = Unit
+    override suspend fun checkFeatures() = true
+    override suspend fun setDisplay(name: String, change: DisplayChange) { error("Cloud controllers are read-only") }
+    override suspend fun forget() = prepareForget(false)
+    suspend fun prepareForget(keepIdentity: Boolean) { lock.withLock {
+        session.prepareForget(keepIdentity)
+        loaded.clear(); _state.value = DeviceList(); _view.value = WbCatalogView(reauthentication = keepIdentity)
+    } }
+
+    fun identity() = session.identity()
+
+    suspend fun signIn(email: String, password: String, code: String?) {
+        session.signIn(email, password, code)
+        refresh(true)
+    }
+
+    fun leaveOrganization() {
+        selectionVersion.incrementAndGet()
+        _view.update { it.copy(selected = null, controllers = null, nextPage = null, loading = false, error = null) }
+    }
+    suspend fun select(organization: WbOrganization?) = lock.withLock {
+        val version = selectionVersion.incrementAndGet()
+        _view.update { if (selectionVersion.get() == version) it.copy(selected = organization, controllers = null, nextPage = null, error = null, loading = organization != null) else it }
+        if (organization != null && selectionVersion.get() == version) loadPage(organization, 1)
+    }
+    suspend fun more() = lock.withLock {
+        val view = _view.value
+        val organization = view.selected ?: return@withLock
+        val page = view.nextPage ?: return@withLock
+        loadPage(organization, page)
+    }
+    override suspend fun refresh(wait: Boolean): Boolean = lock.withLock {
+        val selected = _view.value.selected
+        if (selected == null) loadOrganizations() else loadPage(selected, 1)
+    }
+    override suspend fun pull(): Boolean = refresh(true)
+
+    /** An explicit full-profile request loads every organization without changing the selected screen. */
+    override suspend fun pullAll(): Boolean = lock.withLock {
+        var requestedOrganization: String? = null
+        try {
+            val organizations = session.request(api::organizations)
+            applyOrganizations(organizations)
+            val rows = mutableListOf<DeviceRow>()
+            val complete = linkedMapOf<String, List<DeviceRow>>()
+            val counts = mutableMapOf<String, Int>()
+            for (organization in organizations) {
+                requestedOrganization = organization.id
+                var page = 1
+                val group = mutableListOf<DeviceRow>()
+                do {
+                    val response = session.request { api.controllers(it, organization.id, page) }
+                    if (page == 1) {
+                        counts[organization.id] = response.count
+                    }
+                    group += response.results.map(::row)
+                    page++
+                } while (response.next != null)
+                complete[organization.id] = group
+                rows += group
+            }
+            loaded.clear(); loaded.putAll(complete)
+            _state.value = DeviceList(devices = rows.distinctBy { it.name }, updatedAt = Instant.now())
+            _view.update { it.copy(organizations = organizations, counts = counts, reauthentication = false) }
+            true
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            fail(e, requestedOrganization)
+            false
+        }
+    }
+
+    private suspend fun loadOrganizations(): Boolean {
+        _view.update { it.copy(loading = true, error = null) }
+        return try {
+            val organizations = session.request(api::organizations)
+            applyOrganizations(organizations)
+            _view.update { it.copy(loading = false, reauthentication = false) }
+            true
+        } catch (e: Exception) { if (e is CancellationException) throw e; fail(e); false } finally {
+            _view.update { it.copy(loading = false) }
+        }
+    }
+
+    private suspend fun loadPage(organization: WbOrganization, page: Int): Boolean {
+        val version = selectionVersion.get()
+        _view.update { if (selectionVersion.get() == version) it.copy(loading = true, error = null) else it }
+        return try {
+            val result = session.request { api.controllers(it, organization.id, page) }
+            if (selectionVersion.get() != version) return false
+            val rows = result.results.map(::row)
+            val controllers = if (page == 1) rows else (_view.value.controllers.orEmpty() + rows).distinctBy { it.name }
+            loaded[organization.id] = controllers
+            _state.value = DeviceList(devices = loaded.values.flatten().distinctBy { it.name }, updatedAt = Instant.now(), partial = true)
+            _view.update { view ->
+                if (selectionVersion.get() != version || view.selected?.id != organization.id) view
+                else view.copy(controllers = controllers, nextPage = if (result.next != null) page + 1 else null,
+                    loading = false, reauthentication = false, refreshVersion = view.refreshVersion + if (page == 1) 1 else 0,
+                    counts = view.counts + (organization.id to result.count))
+            }
+            true
+        } catch (e: Exception) { if (e is CancellationException) throw e; if (selectionVersion.get() == version) fail(e, organization.id); false } finally {
+            if (selectionVersion.get() == version) _view.update { if (selectionVersion.get() == version) it.copy(loading = false) else it }
+        }
+    }
+
+    private fun applyOrganizations(organizations: List<WbOrganization>) {
+        val ids = organizations.mapTo(HashSet()) { it.id }
+        val removed = loaded.keys.removeAll { it !in ids }
+        if (removed && _state.value.devices != null) {
+            _state.value = _state.value.copy(devices = loaded.values.flatten().distinctBy { it.name }, partial = true)
+        }
+        _view.update { view ->
+            val counts = view.counts.filterKeys { it in ids }
+            if (view.selected != null && view.selected.id !in ids) {
+                view.copy(organizations = organizations, selected = null, controllers = null, nextPage = null, counts = counts)
+            } else view.copy(organizations = organizations, counts = counts)
+        }
+    }
+
+    private fun fail(e: Exception, organizationId: String? = null) {
+        val error = when (e) {
+            is WbReauthenticationRequired -> null
+            is WbHttpException -> DomainError.ServerError("WB Cloud: HTTP ${e.status}")
+            is IOException -> DomainError.Unreachable("wirenboard.cloud", null)
+            else -> DomainError.UnexpectedAnswer
+        }
+        val denied = e is WbReauthenticationRequired
+        val forbidden = e is WbHttpException && e.status == 403
+        val deniedOrganizations = forbidden && organizationId == null
+        if (denied || deniedOrganizations) loaded.clear()
+        else if (forbidden && organizationId != null) loaded.remove(organizationId)
+        if (forbidden && !deniedOrganizations && organizationId != null && _state.value.devices != null) {
+            _state.value = _state.value.copy(devices = loaded.values.flatten().distinctBy { it.name }, partial = true)
+        }
+        _view.update { current ->
+            if (denied) WbCatalogView(reauthentication = true)
+            else {
+                val authorized = when {
+                    deniedOrganizations -> current.copy(organizations = null, selected = null, controllers = null, nextPage = null, counts = emptyMap())
+                    forbidden && current.selected?.id == organizationId -> current.copy(selected = null, controllers = null, nextPage = null)
+                    else -> current
+                }
+                authorized.copy(loading = false, error = error, controllers = authorized.controllers?.map { it.copy(stale = true) })
+            }
+        }
+        _state.value = _state.value.copy(devices = if (denied || deniedOrganizations) null else _state.value.devices,
+            error = error ?: DomainError.ServerError("WB Cloud sign-in required"), stale = !denied && !deniedOrganizations && _state.value.devices != null, unreachable = e is IOException)
+    }
+    private fun row(controller: WbController) = DeviceRow(name = controller.id, label = controller.description, serialNumber = controller.serialNumber, icon = ru.adsrv.frpjump.devices.DeviceIcon.WIRENBOARD, online = controller.isAgentOk, lastSeen = null, disabled = false)
+}

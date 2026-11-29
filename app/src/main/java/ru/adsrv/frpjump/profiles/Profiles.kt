@@ -27,6 +27,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 
 /** Persistence succeeded. Retry this identity; never spend another enrollment token for this failure. */
 class SavedProfileActivationException(val profileId: String, cause: Exception, val enrollment: Int = 0) :
@@ -225,7 +226,7 @@ class Profiles(
             val now = _state.value
             val current = now.current
             val profile = now.index.currentProfile
-            if (profile != null && store.credentials(profile).state() is StoredEnrollment.NotEnrolled) {
+            if (profile != null && profile.provider == "frp" && store.credentials(profile).state() is StoredEnrollment.NotEnrolled) {
                 store.fill(profile, credentials)
                 publish(store.index(), now.runtimes, changedEnrollment = profile.id)
                 current ?: activateSaved(profile)
@@ -234,6 +235,28 @@ class Profiles(
                 val added = store.add(credentials, activationPending = true, makeCurrent = false)
                 publish(store.index(), now.runtimes)
                 activateSaved(added)
+            }
+        }
+    }
+
+    suspend fun enrollCloud(identity: ru.adsrv.frpjump.wbcloud.WbIdentity, tokens: ru.adsrv.frpjump.wbcloud.WbTokens): ProfileRuntime = changing.withLock {
+        withContext(Dispatchers.IO) {
+            val added = store.prepareCloud(identity, tokens)
+            var candidate: ProfileRuntime? = null
+            var committed = false
+            try {
+                candidate = open(added, store, currentId)
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                val index = store.commitCloud(added)
+                committed = true
+                val ready = checkNotNull(candidate)
+                publish(index, _state.value.runtimes + (added.id to ready))
+                ready
+            } finally {
+                if (!committed) {
+                    candidate?.close()
+                    store.discardCloud(added)
+                }
             }
         }
     }
@@ -286,6 +309,15 @@ class Profiles(
                 if (keepData) store.credentials(profile).wipe() else store.remove(id, beforeUnlisting)
             }
             publish(store.index(), _state.value.runtimes, changedEnrollment = id.takeIf { keepData })
+            return@withLock
+        }
+        if (runtime.cloud != null) {
+            runtime.cloud.prepareForget(keepData)
+            withContext(Dispatchers.IO) {
+                if (!keepData) store.remove(id, beforeUnlisting)
+            }
+            if (!keepData) runtime.close()
+            publish(store.index(), if (keepData) _state.value.runtimes else _state.value.runtimes - id, changedEnrollment = id.takeIf { keepData })
             return@withLock
         }
         runtime.tunnels.shutdown {

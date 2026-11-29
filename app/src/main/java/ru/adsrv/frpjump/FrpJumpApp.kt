@@ -480,7 +480,8 @@ class FrpJumpApp : Application() {
         // Tunnels whose disconnect waits for Undo are counted as down, but run on.
         val dark = pendingUndo.hidden.map(PendingUndo::darkTunnels).stateIn(appScope, SharingStarted.Eagerly, emptySet())
         profiles = Profiles(store, restoreRecord.profiles, dark, enrollmentReplaced = { id -> connectionGrants.forgetProfile(id) }) { profile, profileStore, currentId ->
-            ProfileRuntime(profile.id, profileStore.credentials(profile), profileStore.dir(profile.id), currentId, shared)
+            ProfileRuntime(profile.id, profileStore.credentials(profile), profileStore.dir(profile.id), currentId, shared,
+                if (profile.provider == "wb_cloud") profileStore.cloudCatalog(profile) else null)
         }
         directChoices = DirectChoices(profiles, directKept, network.id)
         // Keystore and disk (and the v1 upgrade): off the main thread. The UI waits for it.

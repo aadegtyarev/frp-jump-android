@@ -47,9 +47,13 @@ class ProfilesViewModel(private val app: FrpJumpApp, private val profiles: Profi
         }
     }
 
+    private val cloudExpired = profiles.state.map { it.runtimes }.distinctUntilChanged().flatMapLatest { runtimes ->
+        val clouds = runtimes.values.mapNotNull { runtime -> runtime.cloud?.let { runtime.id to it } }
+        if (clouds.isEmpty()) flowOf(emptySet()) else combine(clouds.map { (id, cloud) -> cloud.view.map { if (it.reauthentication) id else null } }) { values -> values.filterNotNull().toSet() }
+    }
     val items: StateFlow<List<ProfileItem>> =
-        combine(profiles.state, profiles.shownTunnelsByProfile, removed, servers) { state, tunnels, gone, known ->
-            profileItems(state.index, tunnels, gone, currentServers(enrollmentsOf(state), known))
+        combine(profiles.state, profiles.shownTunnelsByProfile, removed, servers, cloudExpired) { state, tunnels, gone, known, expired ->
+            profileItems(state.index, tunnels, gone, currentServers(enrollmentsOf(state), known)).map { it.copy(reauthentication = it.id in expired) }
         }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private val _forget = MutableStateFlow<ForgetState?>(null)
@@ -65,7 +69,9 @@ class ProfilesViewModel(private val app: FrpJumpApp, private val profiles: Profi
                 val load = serversToLoad(enrollments, known)
                 val read = withContext(Dispatchers.IO) {
                     load.associateWith { id ->
-                        val server = runCatching { profiles.savedCredentials(id)?.load() }.getOrNull()?.let {
+                        val runtime = state.runtimes[id]
+                        val server = if (runtime?.cloud != null) runCatching { runtime.cloud.identity() }.getOrNull()?.let { ProfileServer("WB Cloud", it.email) }
+                        else runCatching { profiles.savedCredentials(id)?.load() }.getOrNull()?.let {
                             ProfileServer(defaultProfileName(it.controlUrl), it.deviceName)
                         }
                         KnownServer(enrollments.getValue(id), server)

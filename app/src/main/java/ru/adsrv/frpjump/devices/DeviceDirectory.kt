@@ -47,6 +47,7 @@ data class DeviceRow(
     val iconChoice: String? = null,
     /** What the device reports about itself, for the sheet's «Авто» tile; null: unknown (or no labels). */
     val kind: String? = null,
+    val serialNumber: String? = null,
 )
 
 data class DeviceList(
@@ -64,6 +65,7 @@ data class DeviceList(
      * stored `features`). Off: rows carry no label and the generic glyph.
      */
     val display: Boolean = false,
+    val partial: Boolean = false,
 )
 
 /**
@@ -114,9 +116,9 @@ class DeviceDirectory(
     private val featuresCache: ServerFeaturesCache,
     /** Runs the features check a list refresh starts, so the poll does not wait for it. */
     private val background: CoroutineScope,
-) {
+) : DeviceSource {
     private val _state = MutableStateFlow(DeviceList())
-    val state: StateFlow<DeviceList> = _state
+    override val state: StateFlow<DeviceList> = _state
     private val fetching = Mutex()
 
     /** The last list the server gave this enrollment. */
@@ -134,16 +136,16 @@ class DeviceDirectory(
     private val wantedBy = ScreenMarks()
 
     /** Set while a screen shows the list: only then does the poller fetch it. */
-    val wanted: Boolean get() = wantedBy.any
+    override val wanted: Boolean get() = wantedBy.any
 
     /** [screen] shows the list now, or no longer ([ScreenMarks]). */
-    fun want(screen: Any, on: Boolean) = wantedBy.set(screen, on)
+    override fun want(screen: Any, on: Boolean) = wantedBy.set(screen, on)
 
     /**
      * Shows the cached list and the stored features, unless the server has
      * answered already. Reads storage: call off the main thread.
      */
-    suspend fun restore() = fetching.withLock {
+    override suspend fun restore() = fetching.withLock {
         val credentials = store.load() ?: return@withLock
         if (!featuresAnswered) featuresCache.load(credentials.controlUrl)?.let { applyFeatures(it) }
         if (_state.value.devices != null) return@withLock
@@ -166,7 +168,7 @@ class DeviceDirectory(
      * One fetch; skipped when another is still in flight unless [wait].
      * False when it failed. A 401 means the server deleted this profile's device.
      */
-    suspend fun refresh(wait: Boolean = false): Boolean {
+    override suspend fun refresh(wait: Boolean): Boolean {
         val ok = fetch(wait)
         // The check at start failed (offline, or not enrolled yet): the server answers now.
         if (ok && !featuresAnswered && featuresInFlight.compareAndSet(false, true)) {
@@ -182,7 +184,7 @@ class DeviceDirectory(
     }
 
     /** Pull to refresh: the list, waiting for a fetch in flight, and the server's features. */
-    suspend fun pull(): Boolean = coroutineScope {
+    override suspend fun pull(): Boolean = coroutineScope {
         launch { checkFeatures() }
         fetch(wait = true)
     }
@@ -236,7 +238,7 @@ class DeviceDirectory(
      * pull to refresh, and after a good list refresh (not awaited by it) until it answers once. A failure
      * keeps the last stored answer. False when it failed.
      */
-    suspend fun checkFeatures(): Boolean {
+    override suspend fun checkFeatures(): Boolean {
         val credentials = store.load() ?: return true
         if (session.removed.value) return true
         val features = try {
@@ -278,7 +280,7 @@ class DeviceDirectory(
      * Throws what the call threw. Runs in the profile's scope: a caller that
      * goes away mid-save (the card left) does not drop the server's answer.
      */
-    suspend fun setDisplay(name: String, change: DisplayChange) {
+    override suspend fun setDisplay(name: String, change: DisplayChange) {
         // Caught inside, so a failure reaches the caller and never cancels the profile's scope.
         background.async { runCatching { saveDisplay(name, change) } }.await().getOrThrow()
     }
@@ -317,7 +319,7 @@ class DeviceDirectory(
      * credentials are gone so no later fetch can bring the list back. Waits
      * for a fetch in flight.
      */
-    suspend fun forget() = fetching.withLock {
+    override suspend fun forget() = fetching.withLock {
         last = null
         featuresAnswered = false
         _state.value = DeviceList()

@@ -1141,8 +1141,10 @@ The independent default-off `profile_information` tool accepts optional `query`
 nonnegative integer `offset`. Empty arguments browse the first page. Only an
 actual enabled invocation transfers information; opening Chat/Tools, enabling
 or saving does not invoke it or automatically attach an inventory to a prompt.
-Each invocation performs one ordinary all-profile device-list pull, the same
-operation as Tunnels refresh, then reads the application's known state.
+Each invocation pulls each profile's device catalog through its provider and
+then reads the application's known state. FRP uses the same pull as Tunnels
+refresh. WB Cloud reads the authorized organizations and their controller
+pages without changing the organization open on screen.
 Normal authenticated server requests, feature checks and cache writes still
 apply. Each information-owned request's start check is serialized with the
 existing Chat authority guard. A start whose check passed before a commit may
@@ -1162,7 +1164,8 @@ the existing screens/runtime; the API introduces no inventory cache or mirror.
 
 Selection searches the complete available source before paging. It reuses the
 Devices/Tunnels NFC/Locale.ROOT substring comparison over device names/labels,
-connection names and profile names; exact profile/connection IDs also match.
+controller serial numbers, connection names and profile names. Exact
+profile/connection IDs also match.
 A matching profile includes its records, a matching device includes its connection
 variants. Several suitable results are legitimate: active tool guidance requests
 a concise answer distinguishing profiles/devices/connections, not a silent first
@@ -1187,7 +1190,10 @@ caps can still apply their ordinary clipping indication.
 
 Records include profile availability, device list age/stale/checking states,
 saved and unnamed connection rows, local tunnel addresses and existing typed
-pending/waiting/tunnel states. Profile summaries count pending/errors; individual
+pending/waiting/tunnel states. A profile's device list can be partial
+(`device_list.partial` is present when true), and a controller carries its
+serial number in `device.serial_number` when provided. A partial catalog is incomplete in
+`source_status` even if all known rows are fresh. Profile summaries count pending/errors; individual
 `tunnel_operation` records preserve keys, pending enums and sanitized errors even
 without a connection row. Missing sources remain unknown, not empty success.
 An ordinary refresh failure retains the existing app-known stale/error state;

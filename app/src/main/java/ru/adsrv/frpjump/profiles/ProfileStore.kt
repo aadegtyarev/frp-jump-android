@@ -26,6 +26,36 @@ class ProfileStore(
     private val indexFile = storageFor(File(filesDir, ProfileFiles.INDEX))
     private var index: ProfileIndex? = null
     private val stores = mutableMapOf<String, CredentialStore>()
+    private val cloudApi = ru.adsrv.frpjump.wbcloud.WbCloudApi()
+    private val cloudSessions = mutableMapOf<String, ru.adsrv.frpjump.wbcloud.WbSession>()
+
+    @Synchronized
+    fun cloudSession(profile: Profile): ru.adsrv.frpjump.wbcloud.WbSession = cloudSessions.getOrPut(profile.id) {
+        ru.adsrv.frpjump.wbcloud.WbSession(storageFor(File(dir(profile.id), ProfileFiles.WB_SESSION)), boxFor(profile.keyAlias), cloudApi)
+    }
+
+    fun cloudCatalog(profile: Profile) = ru.adsrv.frpjump.wbcloud.WbCatalog(cloudSession(profile), cloudApi)
+
+    @Synchronized
+    fun prepareCloud(identity: ru.adsrv.frpjump.wbcloud.WbIdentity, tokens: ru.adsrv.frpjump.wbcloud.WbTokens): Profile {
+        val id = newId()
+        val profile = Profile(id, "WB Cloud", nextProfileColor(index().profiles), profileKeyAlias(id), provider = "wb_cloud")
+        dir(id).mkdirs()
+        try { cloudSession(profile).saveInitial(identity, tokens) }
+        catch (e: Exception) { discardCloud(profile); throw e }
+        return profile
+    }
+
+    @Synchronized
+    fun commitCloud(profile: Profile): ProfileIndex = index().plus(profile).also(::save)
+
+    @Synchronized
+    fun discardCloud(profile: Profile) {
+        boxFor(profile.keyAlias).destroy()
+        cloudSessions.remove(profile.id)
+        stores.remove(profile.id)
+        dir(profile.id).deleteRecursively()
+    }
 
     /**
      * Upgrades a v1 layout first ([LegacyMigration]), then reads the index and
@@ -150,6 +180,7 @@ class ProfileStore(
         val profile = index().find(id) ?: return index()
         credentials(profile).wipe()
         stores.remove(id)
+        cloudSessions.remove(id)
         val after = index().minus(id)
         beforeUnlisting(after.profiles.isEmpty())
         save(after)

@@ -22,5 +22,5 @@ fun searchMatches(text: String?, query: String): Boolean = text != null && searc
 fun filterDevices(devices: List<DeviceRow>, query: String): List<DeviceRow> {
     val wanted = query.trim()
     if (wanted.isEmpty()) return devices
-    return devices.filter { searchMatches(it.name, wanted) || searchMatches(it.label, wanted) }
+    return devices.filter { searchMatches(it.name, wanted) || searchMatches(it.label, wanted) || searchMatches(it.serialNumber, wanted) }
 }

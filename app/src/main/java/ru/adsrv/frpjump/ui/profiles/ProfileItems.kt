@@ -21,6 +21,8 @@ data class ProfileItem(
     val removed: Boolean,
     /** Credentials are saved, but this connection still needs an explicit start. */
     val activationPending: Boolean = false,
+    val cloud: Boolean = false,
+    val reauthentication: Boolean = false,
 ) {
     /** The letter on its tile. */
     val letter: String get() = name.trim().take(1).uppercase().ifEmpty { "?" }
@@ -43,6 +45,7 @@ fun profileItems(
         current = it.id == index.current,
         removed = it.id in removed,
         activationPending = it.activationPending,
+        cloud = it.provider == "wb_cloud",
     )
 }
 

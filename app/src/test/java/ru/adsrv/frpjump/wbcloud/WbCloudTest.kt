@@ -1,0 +1,231 @@
+package ru.adsrv.frpjump.wbcloud
+
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.Assert.*
+import org.junit.Test
+import ru.adsrv.frpjump.store.SecretBox
+import ru.adsrv.frpjump.store.TextStorage
+
+class WbCloudTest {
+    private class Memory : TextStorage {
+        var text: String? = null
+        override fun read() = text
+        override fun write(text: String) { this.text = text }
+        override fun delete() { text = null }
+    }
+    private class Box : SecretBox {
+        override fun seal(plain: String) = plain.reversed()
+        override fun open(sealed: String) = sealed.reversed()
+        override fun destroy() = Unit
+    }
+    private fun makeApi(handler: (Request) -> Pair<Int, String>): WbCloudApi {
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val (code, body) = handler(request)
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(code).message("synthetic").body(body.toResponseBody()).build()
+        }.build()
+        return WbCloudApi("https://synthetic.invalid/".toHttpUrl(), client)
+    }
+
+    @Test fun secondFactorSignalIsSpecificAndErrorsAreSanitized() = runBlocking {
+        val api = makeApi { 400 to """{"nonFieldErrors":["sensitive detail"]}""" }
+        try { api.login("synthetic@example.invalid", "password-canary", null); fail() }
+        catch (e: WbHttpException) { assertTrue(e.needsSecondFactor); assertFalse(e.toString().contains("sensitive")) }
+        val bad = makeApi { 401 to """{"detail":"bad password"}""" }
+        try { bad.login("synthetic@example.invalid", "password-canary", null); fail() }
+        catch (e: WbHttpException) { assertFalse(e.needsSecondFactor) }
+    }
+
+    @Test fun expiredAccessRenewsAndPersistsRotatedTokens() = runBlocking {
+        val storage = Memory()
+        val calls = mutableListOf<String>()
+        val api = makeApi { request ->
+            calls += request.url.encodedPath
+            when {
+                request.url.encodedPath.endsWith("/refresh/") -> 200 to """{"access":"new-access","refresh":"new-refresh"}"""
+                request.header("Authorization") == "Token old-access" -> 401 to "{}"
+                else -> 200 to "[]"
+            }
+        }
+        val session = WbSession(storage, Box(), api)
+        session.saveInitial(WbIdentity("one", "synthetic@example.invalid"), WbTokens("old-access", "old-refresh"))
+        assertEquals(emptyList<WbOrganization>(), session.request(api::organizations))
+        assertEquals(listOf("/api/v1/organizations/", "/api/v1/auth/token/refresh/", "/api/v1/organizations/"), calls)
+        assertFalse(storage.text!!.contains("new-access"))
+        assertEquals("new-access", WbSession(storage, Box(), api).request { it })
+    }
+
+    @Test fun selectedPagesAlsoAppearInSharedPartialInventory() = runBlocking {
+        val api = makeApi { request ->
+            when (request.url.encodedPath) {
+                "/api/v1/organizations/" -> 200 to """[{"id":"org","name":"Organization"}]"""
+                else -> if (request.url.queryParameter("page") == "1")
+                    200 to """{"count":2,"next":"https://untrusted.invalid/ignored","results":[{"id":"one","serialNumber":"SN1","description":"First","isAgentOk":true}]}"""
+                else 200 to """{"count":2,"next":null,"results":[{"id":"two","serialNumber":"SN2","description":"Second","isAgentOk":false}]}"""
+            }
+        }
+        val session = WbSession(Memory(), Box(), api).apply { saveInitial(WbIdentity("one", "synthetic@example.invalid"), WbTokens("a", "r")) }
+        val catalog = WbCatalog(session, api)
+        assertTrue(catalog.refresh())
+        catalog.select(catalog.view.value.organizations!!.single())
+        assertEquals(listOf("one"), catalog.state.value.devices!!.map { it.name })
+        assertTrue(catalog.state.value.partial)
+        catalog.more()
+        assertEquals(listOf("SN1", "SN2"), catalog.state.value.devices!!.map { it.serialNumber })
+        assertNull(catalog.view.value.nextPage)
+        assertTrue(catalog.pullAll())
+        assertFalse(catalog.state.value.partial)
+    }
+
+    @Test fun rejectedRefreshRequiresSignInAndDoesNotEraseIdentity() = runBlocking {
+        val storage = Memory()
+        val api = makeApi { 401 to "{}" }
+        val session = WbSession(storage, Box(), api)
+        session.saveInitial(WbIdentity("one", "synthetic@example.invalid"), WbTokens("access", "refresh"))
+        try { session.request(api::organizations); fail() } catch (_: WbReauthenticationRequired) { }
+        assertTrue(storage.text!!.contains("one"))
+    }
+    @Test fun mixedProfileOperationRefreshesUnvisitedCloudPagesAndExcludesSecrets() = runBlocking {
+        ru.adsrv.frpjump.profiles.SyntheticProfileInformation().use { fixture ->
+            var denied = false
+            val api = makeApi { request ->
+                when (request.url.encodedPath) {
+                    "/api/v1/organizations/" -> if (denied) 403 to "{}" else 200 to """[{"id":"org","name":"Unvisited"}]"""
+                    else -> if (request.url.queryParameter("page") == "1")
+                        200 to """{"count":2,"next":"https://synthetic.invalid/page2","results":[{"id":"first","serialNumber":"CLOUD-1","isAgentOk":true}]}"""
+                    else 200 to """{"count":2,"next":null,"results":[{"id":"second","serialNumber":"CLOUD-2","description":"Later page","isAgentOk":false}]}"""
+                }
+            }
+            val session = WbSession(Memory(), Box(), api).apply {
+                saveInitial(WbIdentity("cloud-user", "synthetic@example.invalid"), WbTokens("secret-access-canary", "secret-refresh-canary"))
+            }
+            val cloud = WbCatalog(session, api)
+            val profile = ru.adsrv.frpjump.profiles.Profile("cloud", "Cloud", "blue", "alias", provider = "wb_cloud")
+            val runtime = ru.adsrv.frpjump.profiles.ProfileRuntime(profile.id,
+                ru.adsrv.frpjump.store.CredentialStore(Memory(), Box()), java.io.File("synthetic/cloud"),
+                kotlinx.coroutines.flow.MutableStateFlow<String?>("work"), fixture.shared, cloud)
+            try {
+                fixture.state.value = fixture.state.value.copy(
+                    index = fixture.state.value.index.copy(profiles = fixture.profiles + profile),
+                    runtimes = fixture.runtimes + (profile.id to runtime))
+                val tool = ru.adsrv.frpjump.assistant.AssistantProfileInformationTool(fixture.information)
+                val result = tool.execute(kotlinx.serialization.json.buildJsonObject { put("query", kotlinx.serialization.json.JsonPrimitive("CLOUD-2")) })
+                val found = result.text
+                val state = fixture.information.observe().first()
+                assertTrue(found.contains("Later page")); assertTrue(found.contains("CLOUD-2"))
+                assertFalse(found.contains("secret-access-canary")); assertFalse(found.contains("secret-refresh-canary"))
+                assertTrue(state.profiles.first { it.id == "work" }.devices!!.devices!!.any { it.name == "same" })
+                assertTrue(state.profiles.first { it.id == "cloud" }.rows.isEmpty())
+                denied = true
+                val deniedResult = tool.execute(kotlinx.serialization.json.buildJsonObject { })
+                assertFalse(deniedResult.text.contains("CLOUD-2"))
+                assertNull(fixture.information.observe().first().profiles.first { it.id == "cloud" }.devices!!.devices)
+                assertNull(cloud.view.value.organizations)
+            } finally { runtime.close() }
+        }
+    }
+
+    @Test fun admissionIsCheckedForEveryPageBeforeDispatch() = runBlocking {
+        var calls = 0
+        val api = makeApi { request ->
+            calls++
+            if (request.url.encodedPath.endsWith("organizations/")) 200 to """[{"id":"org","name":"Org"}]"""
+            else 200 to """{"count":2,"next":"https://synthetic.invalid/ignored","results":[{"id":"one","serialNumber":"SN","isAgentOk":true}]}"""
+        }
+        val session = WbSession(Memory(), Box(), api).apply { saveInitial(WbIdentity("one", "synthetic@example.invalid"), WbTokens("a", "r")) }
+        val catalog = WbCatalog(session, api)
+        var admitted = 0
+        try {
+            kotlinx.coroutines.withContext(ru.adsrv.frpjump.agent.SideEffectAdmission { ++admitted < 3 }) { catalog.pullAll() }
+            fail("The second page must not dispatch after admission is revoked")
+        } catch (_: kotlinx.coroutines.CancellationException) { }
+        assertEquals(3, admitted)
+        assertEquals(2, calls)
+    }
+
+    @Test fun membershipPrunesRevokedRowsBeforeAnotherOrganizationTimesOut() = runBlocking {
+        var revoked = false
+        val api = makeApi { request ->
+            if (request.url.encodedPath.endsWith("organizations/")) {
+                200 to if (revoked) """[{"id":"b","name":"B"}]""" else """[{"id":"a","name":"A"},{"id":"b","name":"B"}]"""
+            } else {
+                val org = request.url.queryParameter("organization_id")
+                if (revoked) throw java.io.IOException("synthetic timeout")
+                200 to """{"count":1,"results":[{"id":"$org","serialNumber":"serial-$org","isAgentOk":true}]}"""
+            }
+        }
+        val session = WbSession(Memory(), Box(), api).apply { saveInitial(WbIdentity("u", "synthetic@example.invalid"), WbTokens("a", "r")) }
+        val catalog = WbCatalog(session, api)
+        assertTrue(catalog.pullAll())
+        catalog.select(WbOrganization("a", "A"))
+        revoked = true
+        assertFalse(catalog.pullAll())
+        assertNull(catalog.view.value.selected)
+        assertEquals(listOf("b"), catalog.state.value.devices!!.map { it.name })
+        val part = ru.adsrv.frpjump.profiles.ProfileInformationPart("cloud", "Cloud", "blue", false, true, devices = catalog.state.value, cloud = true)
+        val text = ru.adsrv.frpjump.assistant.profileInformationText(ru.adsrv.frpjump.profiles.ProfileInformationState(loaded = true, profiles = listOf(part)))
+        assertFalse(text.contains("serial-a")); assertTrue(text.contains("serial-b"))
+    }
+
+    @Test fun forbiddenUnselectedOrganizationDoesNotClearSelectedOrganization() = runBlocking {
+        var denyA = false
+        val api = makeApi { request ->
+            if (request.url.encodedPath.endsWith("organizations/")) 200 to """[{"id":"a","name":"A"},{"id":"b","name":"B"}]"""
+            else {
+                val org = request.url.queryParameter("organization_id")
+                if (denyA && org == "a") 403 to "{}" else 200 to """{"count":1,"results":[{"id":"$org","serialNumber":"serial-$org","isAgentOk":true}]}"""
+            }
+        }
+        val session = WbSession(Memory(), Box(), api).apply { saveInitial(WbIdentity("u", "synthetic@example.invalid"), WbTokens("a", "r")) }
+        val catalog = WbCatalog(session, api)
+        assertTrue(catalog.pullAll())
+        catalog.select(WbOrganization("b", "B"))
+        denyA = true
+        assertFalse(catalog.pullAll())
+        assertEquals("b", catalog.view.value.selected?.id)
+        assertEquals(listOf("b"), catalog.view.value.controllers!!.map { it.name })
+        assertEquals(listOf("b"), catalog.state.value.devices!!.map { it.name })
+    }
+
+    @Test fun missingStoredIdentityCannotBeRebound() = runBlocking {
+        var calls = 0
+        val session = WbSession(Memory(), Box(), makeApi { calls++; 200 to "{}" })
+        try { session.signIn("synthetic@example.invalid", "password"); fail() }
+        catch (_: WbReauthenticationRequired) { }
+        assertEquals(0, calls)
+    }
+
+    @Test fun leavingDuringHeldPageImmediatelyDetachesAndLateResponseCannotRestoreIt() = runBlocking {
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val api = makeApi {
+            entered.countDown(); release.await()
+            200 to """{"count":1,"results":[{"id":"late","serialNumber":"late","isAgentOk":true}]}"""
+        }
+        val session = WbSession(Memory(), Box(), api).apply { saveInitial(WbIdentity("u", "synthetic@example.invalid"), WbTokens("a", "r")) }
+        val catalog = WbCatalog(session, api)
+        val work = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default).launch { catalog.select(WbOrganization("a", "A")) }
+        try {
+            assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            work.cancel()
+            catalog.leaveOrganization()
+            assertNull(catalog.view.value.selected)
+            assertFalse(catalog.view.value.loading)
+        } finally {
+            release.countDown()
+            work.join()
+        }
+        assertNull(catalog.view.value.selected)
+        assertNull(catalog.view.value.controllers)
+        assertNull(catalog.state.value.devices)
+    }
+
+}

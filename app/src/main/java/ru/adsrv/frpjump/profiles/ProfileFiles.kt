@@ -12,6 +12,7 @@ internal object ProfileFiles {
     const val MIGRATION = "profiles_migration.json"
 
     const val ENROLLMENT = "enrollment.json"
+    const val WB_SESSION = "wb_session.json"
     const val DEVICE_LIST = "device_list.json"
     const val DEVICE_FAVORITES = "device_favorites.json"
 
