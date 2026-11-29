@@ -135,6 +135,7 @@ if (!releaseSigned && gradle.startParameter.taskNames.any { it.contains("Release
 }
 
 dependencies {
+    implementation("androidx.webkit:webkit:1.12.1")
     coreLibraryDesugaring(libs.desugar)
     implementation(libs.jsoup)
     implementation(project(":agent-core"))

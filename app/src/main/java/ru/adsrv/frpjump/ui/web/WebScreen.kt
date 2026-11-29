@@ -29,9 +29,17 @@ import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import ru.adsrv.frpjump.wbcloud.WbWebTarget
+import ru.adsrv.frpjump.wbcloud.validWbWebUrl
 import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.webkit.Profile
+import androidx.webkit.ProfileStore
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -134,13 +142,21 @@ private class CertQuestion(val fingerprint: String, val issuedTo: String?, val c
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun WebScreen(profile: String, device: String, localPort: Int, targetPort: Int, https: Boolean, onBack: () -> Unit) {
+fun WebScreen(profile: String, device: String, localPort: Int, targetPort: Int, https: Boolean, onBack: () -> Unit, cloud: WbWebTarget? = null) {
     val context = LocalContext.current
     val app = context.applicationContext as FrpJumpApp
-    val root = remember(localPort, https) { (if (https) "https" else "http") + "://127.0.0.1:$localPort/" }
+    if (cloud != null && !WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+        BackHandler(onBack = onBack)
+        Scaffold(topBar = { CompactTopBar(title = cloud.title, onBack = onBack, onClose = onBack) }) { padding ->
+            Text(stringResource(R.string.wb_web_update_webview), modifier = Modifier.padding(padding).padding(16.dp))
+        }
+        return
+    }
+    val root = remember(localPort, https, cloud) { cloud?.url ?: (if (https) "https" else "http") + "://127.0.0.1:$localPort/" }
     // Opened again in this run: where the owner was, not the root.
-    val start = remember(profile, device, targetPort, localPort, root) { app.webPages.startFor(profile, device, targetPort, localPort, root) }
+    val start = remember(profile, device, targetPort, localPort, root) { if (cloud != null) root else app.webPages.startFor(profile, device, targetPort, localPort, root) }
     // The tunnel went away under the page (or moved to another local port): a banner with Back instead of WebView's error page.
+    var cloudError by remember { mutableStateOf(false) }
     var tunnelGone by remember { mutableStateOf(false) }
     val certs = remember(profile) { app.profiles.runtime(profile)?.webCerts }
     var question by remember { mutableStateOf<CertQuestion?>(null) }
@@ -151,7 +167,7 @@ fun WebScreen(profile: String, device: String, localPort: Int, targetPort: Int, 
     /** The current load hit a certificate question or refusal: its handshake error is not "plain HTTP". */
     var sslErrorSeen by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    var title by remember { mutableStateOf(device) }
+    var title by remember { mutableStateOf(cloud?.title ?: device) }
     var url by remember { mutableStateOf(start) }
     var progress by remember { mutableIntStateOf(0) }
     var menu by remember { mutableStateOf(false) }
@@ -163,7 +179,15 @@ fun WebScreen(profile: String, device: String, localPort: Int, targetPort: Int, 
         files.deliver(it.resultCode, it.data)
     }
     val webView = remember(generation) {
+        if (cloud != null) {
+            val kept = app.profiles.state.value.index.profiles.map { "wb-cloud-${it.id}" }.toSet() + "wb-cloud-${cloud.profile}"
+            val store = ProfileStore.getInstance()
+            store.allProfileNames.filter { it.startsWith("wb-cloud-") && it !in kept }.forEach {
+                try { store.deleteProfile(it) } catch (_: IllegalStateException) { }
+            }
+        }
         WebView(context).apply {
+            if (cloud != null) WebViewCompat.setProfile(this, "wb-cloud-${cloud.profile}")
             // AndroidView's default WRAP_CONTENT puts WebView into its "size to content"
             // mode, where 100dvh is 0: homeui (body/#root at 100dvh) then renders nothing.
             layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
@@ -174,7 +198,7 @@ fun WebScreen(profile: String, device: String, localPort: Int, targetPort: Int, 
     val goodPages = remember(webView) { GoodPages() }
     // This web view's first page was asked for (after clearing another site's data, maybe later).
     var loadIssued by remember(webView) { mutableStateOf(false) }
-    val keep = { page: String? -> page?.let { app.webPages.remember(profile, device, targetPort, localPort, it) } }
+    val keep = { page: String? -> if (cloud == null) page?.let { app.webPages.remember(profile, device, targetPort, localPort, it) }; Unit }
     // Per web view: a fresh one after a renderer crash starts with no history to walk.
     var canGoBack by remember(webView) { mutableStateOf(false) }
     var canGoForward by remember(webView) { mutableStateOf(false) }
@@ -186,8 +210,9 @@ fun WebScreen(profile: String, device: String, localPort: Int, targetPort: Int, 
     val jsDialogs = remember(webView) { JsDialogs() }
 
     DisposableEffect(webView) {
+        val cloudProfile = cloud?.let { WebViewCompat.getProfile(webView) }
         configure(
-            webView, context, localPort,
+            webView, context, localPort, cloud = cloud,
             onPage = { pageUrl, event ->
                 when (event) {
                     PageEvent.FINISHED -> keep(goodPages.finished(pageUrl))
@@ -216,35 +241,47 @@ fun WebScreen(profile: String, device: String, localPort: Int, targetPort: Int, 
                     }
                 }
             },
-            onTitle = { title = it.ifBlank { device } },
+            onTitle = { if (cloud == null) title = it.ifBlank { device } },
             onProgress = { progress = it },
             onRendererGone = { rendererGone = true },
             onMainFrameError = { code, description, failed ->
                 goodPages.failed()
-                if (answersInPlainHttp(code, description, failed, localPort, sslErrorSeen || certBanner.refused || question != null)) notTls = true
+                if (cloud != null) {
+                    cloudError = true
+                    webView.visibility = View.INVISIBLE
+                }
+                if (cloud == null && answersInPlainHttp(code, description, failed, localPort, sslErrorSeen || certBanner.refused || question != null)) {
+                    notTls = true
+                }
             },
             onSslError = { handler, error ->
-                sslErrorSeen = true
-                val cert = error.certificate
-                val fingerprint = runCatching { cert?.x509Certificate?.encoded?.let(::certFingerprint) }.getOrNull()
-                val forTunnel = isTunnelUrl(error.url, localPort)
-                when (val check = certs?.check(device, targetPort, fingerprint, forTunnel) ?: CertCheck.Refused) {
-                    CertCheck.Trusted -> handler.proceed()
-                    CertCheck.Refused -> {
-                        handler.cancel()
-                        if (forTunnel) certBanner = certBanner.refusedNow()
-                    }
-                    else -> {
-                        val open = question
-                        val asked = if (open != null && open.fingerprint == fingerprint) {
-                            open
-                        } else {
-                            // Another certificate replaces the question: what waited on the old one is refused, not left hanging.
-                            open?.handlers?.forEach { it.cancel() }
-                            CertQuestion(checkNotNull(fingerprint), cert?.issuedTo?.cName?.takeIf { it.isNotBlank() }, check)
+                if (cloud != null) {
+                    handler.cancel()
+                    cloudError = true
+                    webView.visibility = View.INVISIBLE
+                } else {
+                    sslErrorSeen = true
+                    val cert = error.certificate
+                    val fingerprint = runCatching { cert?.x509Certificate?.encoded?.let(::certFingerprint) }.getOrNull()
+                    val forTunnel = isTunnelUrl(error.url, localPort)
+                    when (val check = certs?.check(device, targetPort, fingerprint, forTunnel) ?: CertCheck.Refused) {
+                        CertCheck.Trusted -> handler.proceed()
+                        CertCheck.Refused -> {
+                            handler.cancel()
+                            if (forTunnel) certBanner = certBanner.refusedNow()
                         }
-                        asked.handlers += handler
-                        question = asked
+                        else -> {
+                            val open = question
+                            val asked = if (open != null && open.fingerprint == fingerprint) {
+                                open
+                            } else {
+                                // Another certificate replaces the question: what waited on the old one is refused, not left hanging.
+                                open?.handlers?.forEach { it.cancel() }
+                                CertQuestion(checkNotNull(fingerprint), cert?.issuedTo?.cName?.takeIf { it.isNotBlank() }, check)
+                            }
+                            asked.handlers += handler
+                            question = asked
+                        }
                     }
                 }
             },
@@ -266,7 +303,11 @@ fun WebScreen(profile: String, device: String, localPort: Int, targetPort: Int, 
         webView.clearSslPreferences()
         val sites = app.webSites
         var alive = true
-        if (sites.isOther(profile, device, localPort)) {
+        if (cloud != null) {
+            clearCloudData(checkNotNull(cloudProfile)) {
+                if (alive) { loadIssued = true; webView.loadUrl(first) }
+            }
+        } else if (sites.isOther(profile, device, localPort)) {
             // Another device (or port) than last time: its cookies must not reach this one.
             clearWebData(webView) {
                 sites.remember(profile, device, localPort)
@@ -287,11 +328,13 @@ fun WebScreen(profile: String, device: String, localPort: Int, targetPort: Int, 
             // may only be destroyed.
             (webView.parent as? ViewGroup)?.removeView(webView)
             if (!rendererGone) webView.stopLoading()
+            if (cloudProfile != null) clearCloudData(cloudProfile) {}
             webView.destroy()
         }
     }
     // Follows the tunnel: gone, the page stops and the banner says so; back (connected again elsewhere), the page carries on.
     LaunchedEffect(profile, device, targetPort, localPort, webView) {
+        if (cloud != null) return@LaunchedEffect
         fun gone() {
             tunnelGone = true
             if (!rendererGone) webView.stopLoading()
@@ -318,9 +361,14 @@ fun WebScreen(profile: String, device: String, localPort: Int, targetPort: Int, 
     }
     val reload: () -> Unit = {
         bounce.cancel()
+        val retryCloudStart = cloud != null && cloudError
+        cloudError = false
+        webView.visibility = View.VISIBLE
         notTls = false
         sslErrorSeen = false
-        if (certBanner.refused) {
+        if (retryCloudStart) {
+            webView.loadUrl(start)
+        } else if (certBanner.refused) {
             certBanner = certBanner.tryAgain()
             webView.clearSslPreferences()
             webView.loadUrl(url)
@@ -334,7 +382,7 @@ fun WebScreen(profile: String, device: String, localPort: Int, targetPort: Int, 
     val (fullscreen, setFullscreen) = rememberFullscreen(FullscreenOf.WEB)
     val clipboard = LocalClipboardManager.current
     // With the tunnel gone or the renderer dead the page is hidden: Back leaves rather than walking it.
-    val pageShown = !rendererGone && !tunnelGone
+    val pageShown = !rendererGone && !tunnelGone && !cloudError
     // System Back and the bar's arrow alike: full screen first, then the page's history, then the screen closes.
     val back: () -> Unit = {
         when (webBackFor(fullscreen, canGoBack, pageShown)) {
@@ -364,7 +412,7 @@ fun WebScreen(profile: String, device: String, localPort: Int, targetPort: Int, 
                         IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.more)) }
                         AppDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                             // The address, as the bar no longer shows it; tap copies it.
-                            DropdownMenuItem(
+                            if (cloud == null) DropdownMenuItem(
                                 text = { Text(url, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, color = AppTheme.colors.muted) },
                                 onClick = {
                                     menu = false
@@ -405,7 +453,7 @@ fun WebScreen(profile: String, device: String, localPort: Int, targetPort: Int, 
                                     webView.loadUrl(root)
                                 },
                             )
-                            DropdownMenuItem(
+                            if (cloud == null) DropdownMenuItem(
                                 text = { Text(stringResource(R.string.open_in_browser)) },
                                 onClick = {
                                     menu = false
@@ -428,6 +476,10 @@ fun WebScreen(profile: String, device: String, localPort: Int, targetPort: Int, 
         // The keyboard shrinks the page, so a field it would cover scrolls into view.
         Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
             Column(modifier = Modifier.fillMaxSize()) {
+                if (cloudError) {
+                    Text(stringResource(R.string.wb_web_failed), color = AppTheme.colors.error, modifier = Modifier.padding(16.dp))
+                    TextButton(onClick = reload) { Text(stringResource(R.string.wb_retry)) }
+                }
                 if (notTls) {
                     // The device speaks HTTP on this port: say so and offer to switch, instead of Chrome's error page.
                     Text(stringResource(R.string.web_not_tls), color = AppTheme.colors.error, fontSize = 14.sp, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp))
@@ -539,6 +591,7 @@ internal fun configure(
     webView: WebView,
     context: Context,
     tunnelPort: Int,
+    cloud: WbWebTarget? = null,
     onPage: (String, PageEvent) -> Unit,
     onTitle: (String) -> Unit,
     onProgress: (Int) -> Unit,
@@ -550,8 +603,9 @@ internal fun configure(
     /** A page's alert, confirm, prompt or leave-page question; the script waits for the answer. */
     onJsDialog: (JsRequest) -> Unit,
 ) {
-    if (BuildConfig.DEBUG) WebView.setWebContentsDebuggingEnabled(true)
+    if (BuildConfig.DEBUG) WebView.setWebContentsDebuggingEnabled(cloud == null)
     with(webView.settings) {
+        if (cloud != null) cacheMode = WebSettings.LOAD_NO_CACHE
         javaScriptEnabled = true
         domStorageEnabled = true
         builtInZoomControls = true
@@ -562,10 +616,19 @@ internal fun configure(
         allowFileAccess = false
         allowContentAccess = false
     }
-    CookieManager.getInstance().setAcceptCookie(true)
+    (if (cloud != null) WebViewCompat.getProfile(webView).cookieManager else CookieManager.getInstance()).setAcceptCookie(true)
     webView.webViewClient = object : WebViewClient() {
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             val target = request.url.toString()
+            if (cloud != null) {
+                val allowed = cloudWebAllowed(target, cloud.serial)
+                if (!allowed && request.isForMainFrame && request.isRedirect) {
+                    view.stopLoading()
+                    view.visibility = View.INVISIBLE
+                    onMainFrameError(0, "", "")
+                }
+                return !allowed
+            }
             when (webNavigationFor(target, tunnelPort)) {
                 WebNavigation.IN_APP -> return false
                 WebNavigation.EXTERNAL -> openExternally(context, target)
@@ -580,11 +643,28 @@ internal fun configure(
          */
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
             val target = request.url.toString()
+            if (cloud != null) return if (cloudWebAllowed(target, cloud.serial)) null else blockedWebResponse()
             if (!isLoopbackHttpUrl(target) || isTunnelUrl(target, tunnelPort)) return null
             return WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", emptyMap(), ByteArrayInputStream(ByteArray(0)))
         }
 
-        override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) = onPage(url, PageEvent.STARTED)
+        private fun guardMainFrame(view: WebView, url: String): Boolean {
+            if (cloud == null || cloudWebAllowed(url, cloud.serial)) return false
+            view.stopLoading()
+            view.visibility = View.INVISIBLE
+            onMainFrameError(0, "", "")
+            return true
+        }
+
+        override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+            if (!guardMainFrame(view, url)) onPage(url, PageEvent.STARTED)
+        }
+
+        override fun onPageCommitVisible(view: WebView, url: String) { guardMainFrame(view, url) }
+
+        override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) {
+            if (cloud != null && request.isForMainFrame) onMainFrameError(0, "", "")
+        }
 
         override fun onPageFinished(view: WebView, url: String) = onPage(url, PageEvent.FINISHED)
 
@@ -619,33 +699,34 @@ internal fun configure(
         }
 
         override fun onJsAlert(view: WebView, url: String?, message: String?, result: JsResult): Boolean {
-            onJsDialog(JsRequest(JsKind.ALERT, message.orEmpty(), null, jsOrigin(url), result.asAnswer()))
+            onJsDialog(JsRequest(JsKind.ALERT, cloudMessage(message, cloud), null, jsOrigin(url), result.asAnswer()))
             return true
         }
 
         override fun onJsConfirm(view: WebView, url: String?, message: String?, result: JsResult): Boolean {
-            onJsDialog(JsRequest(JsKind.CONFIRM, message.orEmpty(), null, jsOrigin(url), result.asAnswer()))
+            onJsDialog(JsRequest(JsKind.CONFIRM, cloudMessage(message, cloud), null, jsOrigin(url), result.asAnswer()))
             return true
         }
 
         override fun onJsPrompt(view: WebView, url: String?, message: String?, defaultValue: String?, result: JsPromptResult): Boolean {
-            onJsDialog(JsRequest(JsKind.PROMPT, message.orEmpty(), defaultValue, jsOrigin(url), result.asAnswer()))
+            onJsDialog(JsRequest(JsKind.PROMPT, cloudMessage(message, cloud), defaultValue?.let { cloudMessage(it, cloud) }, jsOrigin(url), result.asAnswer()))
             return true
         }
 
         /** Not WebView's own question window: it would sit over the lock screen. */
         override fun onJsBeforeUnload(view: WebView, url: String?, message: String?, result: JsResult): Boolean {
-            onJsDialog(JsRequest(JsKind.BEFORE_UNLOAD, message.orEmpty(), null, jsOrigin(url), result.asAnswer()))
+            onJsDialog(JsRequest(JsKind.BEFORE_UNLOAD, cloudMessage(message, cloud), null, jsOrigin(url), result.asAnswer()))
             return true
         }
 
         override fun onConsoleMessage(message: ConsoleMessage): Boolean {
+            if (cloud != null) return true
             if (BuildConfig.DEBUG) Log.d("WebConsole", "${message.messageLevel()} ${message.message()} (${message.sourceId()}:${message.lineNumber()})")
             return false
         }
     }
     webView.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
-        download(context, tunnelPort, url, userAgent, contentDisposition, mimeType)
+        if (cloud == null) download(context, tunnelPort, url, userAgent, contentDisposition, mimeType)
     }
 }
 
@@ -758,4 +839,31 @@ private fun useHttp(context: Context, profile: String, device: String, port: Int
     val flagged = store.connections.value.filter { it.device == device && it.port == port && it.https }
     flagged.forEach { store.save(it.copy(https = false)) }
     return flagged.isNotEmpty()
+}
+
+internal fun cloudWebAllowed(value: String, serial: String): Boolean = validWbWebUrl(serial, value)
+
+
+
+internal fun cloudMessage(value: String?, cloud: WbWebTarget?): String {
+    val text = value.orEmpty()
+    if (cloud == null) return text
+    val url = cloud.url.toHttpUrlOrNull() ?: return ""
+    val secrets = buildList {
+        add(cloud.url)
+        url.encodedPath.takeIf { it.length > 1 }?.let(::add)
+        url.encodedQuery?.takeIf { it.isNotEmpty() }?.let { query ->
+            add(query)
+            query.split('&').mapNotNull { it.substringAfter('=', "").takeIf(String::isNotEmpty) }.forEach(::add)
+        }
+        for (i in 0 until url.querySize) url.queryParameterValue(i)?.takeIf { it.isNotEmpty() }?.let(::add)
+    }
+    return secrets.fold(text) { message, secret -> message.replace(secret, "…") }
+}
+
+private fun blockedWebResponse() = WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+
+internal fun clearCloudData(profile: Profile, onDone: () -> Unit) {
+    profile.webStorage.deleteAllData()
+    profile.cookieManager.removeAllCookies { profile.cookieManager.flush(); onDone() }
 }

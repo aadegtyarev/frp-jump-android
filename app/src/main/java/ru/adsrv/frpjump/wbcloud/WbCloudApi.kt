@@ -35,6 +35,8 @@ data class WbOrganization(val id: String, val name: String)
 @Serializable
 data class WbController(val id: String, val serialNumber: String, val description: String? = null, val isAgentOk: Boolean)
 @Serializable
+private data class ControllerTunnelAccess(val tunnelRedirectUrl: String? = null)
+@Serializable
 data class WbControllerPage(val count: Int, val next: String? = null, val results: List<WbController>)
 
 /** Status only: neither server responses nor credentials enter UI or assistant errors. */
@@ -92,6 +94,10 @@ class WbCloudApi internal constructor(
             .apply { if (search.isNotBlank()) addQueryParameter("search", search) }.build()
         return WireJson.decodeFromString(call(authorized(access, url).get().build()))
     }
+
+    suspend fun webUrl(access: String, serial: String): String? = WireJson.decodeFromString<ControllerTunnelAccess>(
+        call(authorized(access, "controllers", serial, "tcp-tunnels", "http").post(ByteArray(0).toRequestBody(null)).build()),
+    ).tunnelRedirectUrl
 
     private fun endpoint(vararg path: String): HttpUrl = origin.newBuilder().addPathSegments("api/v1")
         .apply { path.forEach { addPathSegment(it) }; addPathSegment("") }.build()

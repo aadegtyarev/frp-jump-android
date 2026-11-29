@@ -154,7 +154,14 @@ data from expired credentials. Losing access removes the affected catalog
 records from the shared projection.
 
 Cloud profiles supply inventory to the shared profile information operation.
-They do not create FRP tunnels or local port reservations.
+The Web interface action on an online controller requests a HomeUI link from
+WB Cloud. The action can be cancelled while connecting and retried on failure.
+The in-app browser opens the selected controller's verified HTTPS origin with
+standard certificate validation. Each cloud account has separate browser storage
+from other accounts and local tunnel pages. The browser clears that account's
+cookies and local DOM storage between openings. The link stays out of
+navigation arguments, browser page memory and share actions. Back returns
+to the same organization. Cloud connections use no local port reservations.
 
 ### 2. Switching profiles
 

@@ -15,8 +15,17 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.job
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import ru.adsrv.frpjump.wbcloud.WbWebTarget
+import ru.adsrv.frpjump.wbcloud.openWeb
 import androidx.compose.foundation.border
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -36,11 +45,50 @@ import ru.adsrv.frpjump.wbcloud.WbCatalogView
 
 @Composable
 internal fun WbDevicesScreen(vm: DevicesViewModel, profileId: String, catalog: WbCatalog, view: WbCatalogView, state: DevicesUiState,
-    profiles: List<ProfileItem>, onProfiles: () -> Unit, onSettings: () -> Unit, onAsk: ((String, DeviceRow) -> Unit)?) {
+    profiles: List<ProfileItem>, onProfiles: () -> Unit, onSettings: () -> Unit, onAsk: ((String, DeviceRow) -> Unit)?, onWeb: (WbWebTarget) -> Unit) {
     var signingIn by remember(catalog) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     var paging by remember(catalog) { mutableStateOf<Job?>(null) }
+    var webJob by remember(catalog) { mutableStateOf<Job?>(null) }
+    var webLoading by remember(catalog) { mutableStateOf<String?>(null) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    fun cancelWeb() { webJob?.cancel(); webJob = null; webLoading = null }
+    DisposableEffect(lifecycle, catalog, view.selected?.id) {
+        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) cancelWeb() }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer); cancelWeb() }
+    }
+    val currentOnWeb by rememberUpdatedState(onWeb)
+    val failed = stringResource(R.string.wb_web_failed)
+    val retry = stringResource(R.string.wb_retry)
+    fun openWeb(row: DeviceRow) {
+        if (webLoading != null) return
+        cancelWeb()
+        snackbar.currentSnackbarData?.dismiss()
+        val serial = row.serialNumber ?: return
+        webJob = scope.launch {
+            try {
+                do {
+                    val current = catalog.view.value
+                    if (current.selected?.id != view.selected?.id || current.controllers.orEmpty().none {
+                            it.name == row.name && it.serialNumber == serial && it.online && !it.stale
+                        }) break
+                    webLoading = row.name
+                    val target = try { catalog.openWeb(profileId, serial, row.label?.takeIf { it.isNotBlank() } ?: serial) }
+                        catch (e: CancellationException) { throw e }
+                        catch (_: Exception) { null }
+                    webLoading = null
+                    val latest = catalog.view.value
+                    val eligible = latest.selected?.id == view.selected?.id && latest.controllers.orEmpty().any {
+                        it.name == row.name && it.serialNumber == serial && it.online && !it.stale
+                    }
+                    if (!eligible) break
+                    if (target != null) { currentOnWeb(target); break }
+                } while (snackbar.showSnackbar(failed, retry, withDismissAction = true, duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed)
+            } finally { if (webJob === currentCoroutineContext().job) { webLoading = null; webJob = null } }
+        }
+    }
     LaunchedEffect(catalog) { catalog.refresh() }
     if (signingIn) {
         WbSignIn(onBack = { signingIn = false }, onDone = { signingIn = false }, reauthenticate = catalog)
@@ -48,6 +96,8 @@ internal fun WbDevicesScreen(vm: DevicesViewModel, profileId: String, catalog: W
     }
     WbDevicesContent(view, state, profiles.firstOrNull { it.id == profileId }, onProfiles, onSettings,
         onSelect = { org ->
+            cancelWeb()
+            snackbar.currentSnackbarData?.dismiss()
             paging?.cancel()
             if (org == null) catalog.leaveOrganization() else paging = scope.launch { catalog.select(org) }
         },
@@ -55,7 +105,7 @@ internal fun WbDevicesScreen(vm: DevicesViewModel, profileId: String, catalog: W
         onMore = { paging = scope.launch { catalog.more() } },
         onFilter = { vm.loadCloudFiltered(catalog) }, onSignIn = { signingIn = true },
         onFavorite = { id -> if (state.profile == profileId) vm.toggleFavorite(profileId, id) { error -> if (error != null) scope.launch { snackbar.showSnackbar(error) } } },
-        snackbar = snackbar,
+        snackbar = snackbar, webLoading = webLoading, onWeb = ::openWeb, onCancelWeb = ::cancelWeb,
         onAsk = onAsk?.let { ask -> { row -> if (state.profile == profileId) ask(profileId, row) } })
 }
 
@@ -65,10 +115,11 @@ internal fun WbDevicesContent(view: WbCatalogView, state: DevicesUiState, curren
     onProfiles: () -> Unit, onSettings: () -> Unit,
     onSelect: (ru.adsrv.frpjump.wbcloud.WbOrganization?) -> Unit,
     onRefresh: () -> Unit, onMore: () -> Unit, onFilter: suspend () -> Unit, onSignIn: () -> Unit,
-    onFavorite: (String) -> Unit, onAsk: ((DeviceRow) -> Unit)? = null, snackbar: SnackbarHostState = remember { SnackbarHostState() }) {
-    var query by remember(view.selected?.id) { mutableStateOf("") }
-    var online by remember(view.selected?.id) { mutableStateOf(false) }
-    var searching by remember(view.selected?.id) { mutableStateOf(false) }
+    onFavorite: (String) -> Unit, onAsk: ((DeviceRow) -> Unit)? = null, snackbar: SnackbarHostState = remember { SnackbarHostState() },
+    webLoading: String? = null, onWeb: ((DeviceRow) -> Unit)? = null, onCancelWeb: () -> Unit = {}) {
+    var query by rememberSaveable(view.selected?.id) { mutableStateOf("") }
+    var online by rememberSaveable(view.selected?.id) { mutableStateOf(false) }
+    var searching by rememberSaveable(view.selected?.id) { mutableStateOf(false) }
     val open = remember(view.selected?.id) { OpenRow() }
     LaunchedEffect(query, online, view.selected?.id, view.refreshVersion) { if (query.isNotBlank() || online) onFilter() }
     BackHandler(view.selected != null) { onSelect(null) }
@@ -122,7 +173,7 @@ internal fun WbDevicesContent(view: WbCatalogView, state: DevicesUiState, curren
             } else {
                 DeviceRows(state.copy(devices = view.controllers, refreshing = view.loading), query, online, { online = false }, open,
                     onPull = onRefresh, onOpen = null, onEdit = { _, _ -> },
-                    onFavorite = onFavorite, onAsk = onAsk,
+                    onFavorite = onFavorite, onAsk = onAsk, webLoading = webLoading, onWeb = onWeb, onCancelWeb = onCancelWeb,
                     onMore = if (view.nextPage != null && !view.loading && view.error == null && query.isBlank() && !online) onMore else null)
             }
         }
