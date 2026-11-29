@@ -1774,4 +1774,8 @@
     <string name="wb_web_open">Открыть веб-интерфейс</string>
     <string name="wb_web_failed">Не удалось открыть веб-интерфейс</string>
     <string name="wb_web_update_webview">Обновите Android System WebView, чтобы открыть веб-интерфейс.</string>
+    <string name="wb_ssh_probe">Проверить SSH</string>
+    <string name="wb_ssh_waiting">Ожидание соединения</string>
+    <string name="wb_ssh_connected">WebSocket открылся</string>
+    <string name="wb_ssh_bytes">Первое непустое двоичное сообщение WebSocket: %1$d байт</string>
 </resources>

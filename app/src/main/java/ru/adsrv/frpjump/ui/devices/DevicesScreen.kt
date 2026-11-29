@@ -322,7 +322,7 @@ private fun RemovedElsewhereLine(removed: List<ProfileItem>, onClick: () -> Unit
 /** Filtering and ordering are shared with the Devices projection. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun DeviceRows(state: DevicesUiState, query: String, onlyOnline: Boolean, showAll: () -> Unit, openRow: OpenRow, onPull: () -> Unit, onOpen: ((String) -> Unit)?, onEdit: (DeviceRow, Boolean) -> Unit, onFavorite: (String) -> Unit, onAsk: ((DeviceRow) -> Unit)? = null, onMore: (() -> Unit)? = null, webLoading: String? = null, onWeb: ((DeviceRow) -> Unit)? = null, onCancelWeb: () -> Unit = {}) {
+internal fun DeviceRows(state: DevicesUiState, query: String, onlyOnline: Boolean, showAll: () -> Unit, openRow: OpenRow, onPull: () -> Unit, onOpen: ((String) -> Unit)?, onEdit: (DeviceRow, Boolean) -> Unit, onFavorite: (String) -> Unit, onAsk: ((DeviceRow) -> Unit)? = null, onMore: (() -> Unit)? = null, webLoading: String? = null, onWeb: ((DeviceRow) -> Unit)? = null, onSshProbe: ((DeviceRow) -> Unit)? = null, onCancelWeb: () -> Unit = {}) {
     val listState = rememberLazyListState()
     LaunchedEffect(listState, openRow) { snapshotFlow { listState.isScrollInProgress }.collect { if (it) openRow.close() } }
     LaunchedEffect(listState, onMore) {
@@ -361,7 +361,7 @@ internal fun DeviceRows(state: DevicesUiState, query: String, onlyOnline: Boolea
                                 Box(contentAlignment = Alignment.Center) { Text(if (favorite) "★" else "☆", color = AppTheme.colors.onAccentContainer, fontSize = 24.sp) }
                             }
                         }, modifier = Modifier.touchesRow(openRow, device.name)) {
-                        DeviceItem(device, favorite, onClick = onOpen?.let { action -> { if (open) openRow.close() else action(device.name) } }, onFavorite = { onFavorite(device.name) }, onAsk = onAsk?.let { ask -> { ask(device) } }, onEdit = if (state.display) ({ label -> onEdit(device, label) }) else null, webLoading = webLoading == device.name, onWeb = onWeb?.takeIf { device.online && !device.stale && !device.serialNumber.isNullOrBlank() }?.let { action -> { action(device) } }, onCancelWeb = onCancelWeb)
+                        DeviceItem(device, favorite, onClick = onOpen?.let { action -> { if (open) openRow.close() else action(device.name) } }, onFavorite = { onFavorite(device.name) }, onAsk = onAsk?.let { ask -> { ask(device) } }, onEdit = if (state.display) ({ label -> onEdit(device, label) }) else null, webLoading = webLoading == device.name, onWeb = onWeb?.takeIf { device.online && !device.stale && !device.serialNumber.isNullOrBlank() }?.let { action -> { action(device) } }, onSshProbe = onSshProbe?.takeIf { device.online && !device.stale && !device.serialNumber.isNullOrBlank() && webLoading == null }?.let { action -> { action(device) } }, onCancelWeb = onCancelWeb)
                     }
                 }
             }
@@ -378,7 +378,7 @@ internal fun DeviceRows(state: DevicesUiState, query: String, onlyOnline: Boolea
  * TalkBack as an action of the row, since the swipe is not.
  */
 @Composable
-private fun DeviceItem(device: DeviceRow, favorite: Boolean, onClick: (() -> Unit)?, onFavorite: () -> Unit, onEdit: ((Boolean) -> Unit)?, onAsk: (() -> Unit)? = null, webLoading: Boolean = false, onWeb: (() -> Unit)? = null, onCancelWeb: () -> Unit = {}) {
+private fun DeviceItem(device: DeviceRow, favorite: Boolean, onClick: (() -> Unit)?, onFavorite: () -> Unit, onEdit: ((Boolean) -> Unit)?, onAsk: (() -> Unit)? = null, webLoading: Boolean = false, onWeb: (() -> Unit)? = null, onSshProbe: (() -> Unit)? = null, onCancelWeb: () -> Unit = {}) {
     val colors = AppTheme.colors
     val favoriteLabel = stringResource(if (favorite) R.string.favorite_remove else R.string.favorite_add)
     val askLabel = stringResource(R.string.terminal_ask_assistant)
@@ -453,6 +453,7 @@ private fun DeviceItem(device: DeviceRow, favorite: Boolean, onClick: (() -> Uni
             Box {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.more)) }
                 AppDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    onSshProbe?.let { action -> DropdownMenuItem(text = { Text(stringResource(R.string.wb_ssh_probe)) }, onClick = { menu = false; action() }) }
                     DropdownMenuItem(text = { Text(favoriteLabel) }, onClick = { menu = false; onFavorite() })
                     onEdit?.let { edit ->
                         DropdownMenuItem(text = { Text(stringResource(R.string.device_menu_label)) }, onClick = { menu = false; edit(true) })

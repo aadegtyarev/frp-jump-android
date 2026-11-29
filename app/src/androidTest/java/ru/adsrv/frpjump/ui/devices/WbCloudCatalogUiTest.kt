@@ -167,6 +167,28 @@ class WbCloudCatalogUiTest {
         compose.onNodeWithContentDescription(localized.getString(R.string.wb_web_open)).assertIsDisplayed()
     }
 
+    @Test fun sshProbeMenuIsOnlyOnEligibleControllers() {
+        var selected: String? = null
+        compose.setContent {
+            CompositionLocalProvider(LocalContext provides localized, LocalConfiguration provides localized.resources.configuration) {
+                FrpJumpTheme(mode = ru.adsrv.frpjump.settings.ThemeMode.DARK) {
+                    WbDevicesContent(WbCatalogView(organizations = orgs, selected = north, controllers = rows),
+                        DevicesUiState(profile = "cloud"), profile, {}, {}, onSelect = {}, onRefresh = {},
+                        onMore = {}, onFilter = {}, onSignIn = {}, onFavorite = {}, onSshProbe = { selected = it.name })
+                }
+            }
+        }
+        val menus = compose.onAllNodesWithContentDescription(localized.getString(R.string.more))
+        menus[0].performClick()
+        compose.onNodeWithText(localized.getString(R.string.wb_ssh_probe)).assertIsDisplayed()
+        capture("wb-ssh-probe-menu")
+        compose.onNodeWithText(localized.getString(R.string.wb_ssh_probe)).performClick()
+        assertEquals("id-1", selected)
+        compose.onNodeWithText("Склад").performScrollTo()
+        compose.onAllNodesWithContentDescription(localized.getString(R.string.more)).onLast().performClick()
+        compose.onNodeWithText(localized.getString(R.string.wb_ssh_probe)).assertDoesNotExist()
+    }
+
     private fun capture(name: String) {
         compose.waitForIdle()
         runCatching { InstrumentationRegistry.getInstrumentation().uiAutomation.waitForIdle(350, 3_000) }

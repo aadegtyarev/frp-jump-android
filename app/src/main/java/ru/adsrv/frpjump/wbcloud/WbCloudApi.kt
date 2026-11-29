@@ -95,8 +95,8 @@ class WbCloudApi internal constructor(
         return WireJson.decodeFromString(call(authorized(access, url).get().build()))
     }
 
-    suspend fun webUrl(access: String, serial: String): String? = WireJson.decodeFromString<ControllerTunnelAccess>(
-        call(authorized(access, "controllers", serial, "tcp-tunnels", "http").post(ByteArray(0).toRequestBody(null)).build()),
+    suspend fun webUrl(access: String, serial: String, kind: WbWebKind = WbWebKind.HOME_UI): String? = WireJson.decodeFromString<ControllerTunnelAccess>(
+        call(authorized(access, "controllers", serial, "tcp-tunnels", kind.service).post(ByteArray(0).toRequestBody(null)).build()),
     ).tunnelRedirectUrl
 
     private fun endpoint(vararg path: String): HttpUrl = origin.newBuilder().addPathSegments("api/v1")

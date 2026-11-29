@@ -1721,4 +1721,8 @@
     <string name="wb_web_open">Open web interface</string>
     <string name="wb_web_failed">Could not open web interface</string>
     <string name="wb_web_update_webview">Update Android System WebView to open the web interface.</string>
+    <string name="wb_ssh_probe">Check SSH</string>
+    <string name="wb_ssh_waiting">Waiting for connection</string>
+    <string name="wb_ssh_connected">WebSocket opened</string>
+    <string name="wb_ssh_bytes">First nonempty binary WebSocket message: %1$d bytes</string>
 </resources>

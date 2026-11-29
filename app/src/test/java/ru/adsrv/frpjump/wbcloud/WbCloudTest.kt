@@ -51,6 +51,26 @@ class WbCloudTest {
         assertFalse(target.toString().contains("canary"))
     }
 
+    @Test fun controllerSshUsesOnlyItsOwnOriginAndTunnel() = runBlocking {
+        val requests = mutableListOf<Request>()
+        val api = makeApi { request ->
+            requests += request
+            200 to """{"tunnelRedirectUrl":"https://wb-001.ssh.wirenboard.cloud/?ticket=canary"}"""
+        }
+        val session = WbSession(Memory(), Box(), api)
+        session.saveInitial(WbIdentity("id", "synthetic@example.invalid"), WbTokens("access", "refresh"))
+        val target = WbCatalog(session, api).openWeb("profile", "WB-001", "Boiler", WbWebKind.SSH_PROBE)
+        assertEquals("/api/v1/controllers/WB-001/tcp-tunnels/ssh/", requests.single().url.encodedPath)
+        assertEquals("POST", requests.single().method)
+        assertEquals(WbWebKind.SSH_PROBE, target.kind)
+        assertFalse(target.toString().contains("canary"))
+        assertTrue(validWbWebUrl("WB-001", target.url, WbWebKind.SSH_PROBE))
+        assertFalse(validWbWebUrl("WB-001", target.url, WbWebKind.HOME_UI))
+        assertFalse(validWbWebUrl("WB-001", "https://wb-001.http.wirenboard.cloud/", WbWebKind.SSH_PROBE))
+        assertFalse(validWbWebUrl("WB-001", "https://wb-002.ssh.wirenboard.cloud/", WbWebKind.SSH_PROBE))
+        assertFalse(validWbWebUrl("WB-001", "http://wb-001.ssh.wirenboard.cloud/", WbWebKind.SSH_PROBE))
+    }
+
     @Test fun controllerWebPendingCanBeCancelled() = runBlocking {
         val requested = kotlinx.coroutines.CompletableDeferred<Unit>()
         val api = makeApi { requested.complete(Unit); 200 to """{"tunnelRedirectUrl":null}""" }
