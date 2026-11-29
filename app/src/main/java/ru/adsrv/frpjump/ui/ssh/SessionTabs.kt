@@ -45,6 +45,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -75,6 +76,9 @@ import ru.adsrv.frpjump.ssh.NameSetter
 import ru.adsrv.frpjump.ssh.isolateName
 import ru.adsrv.frpjump.ssh.SshSession
 import ru.adsrv.frpjump.ssh.SshState
+import ru.adsrv.frpjump.ssh.SshKeySlot
+import ru.adsrv.frpjump.ssh.TabName
+import ru.adsrv.frpjump.ssh.SessionOpener
 import ru.adsrv.frpjump.ssh.TAB_NAME_MAX
 import ru.adsrv.frpjump.ssh.TabNameCheck
 import ru.adsrv.frpjump.ssh.TabNameProblem
@@ -104,6 +108,19 @@ class SessionTabActions(
     val offersKeyLogin: (Int) -> Boolean,
 )
 
+/** Values needed to present a terminal tab, independent of its session owner. */
+data class TerminalTabPresentation(
+    val id: Int,
+    val automaticLabel: String,
+    val color: Color,
+    val state: TerminalTabPresentationState,
+    val name: TabName?,
+    val keyUsed: SshKeySlot?,
+    val openedByAssistant: Boolean,
+)
+
+enum class TerminalTabPresentationState { CONNECTING, OPEN, RECONNECTING, ASKS, ENDED }
+
 /**
  * The open sessions as a thin row of tabs: the profile's colour, the
  * owner's name for the tab or else user and device, the state when it is
@@ -115,6 +132,36 @@ class SessionTabActions(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun SessionTabs(list: List<SshSession>, selectedId: Int, profileColors: Map<String, String>, actions: SessionTabActions) {
+    val colors = AppTheme.colors
+    val tabs = list.map { session ->
+        key(session.id) {
+            val state by session.state.collectAsStateWithLifecycle()
+            val name by session.tabName.collectAsStateWithLifecycle()
+            val keyUsed by session.keyUsed.collectAsStateWithLifecycle()
+            TerminalTabPresentation(
+                id = session.id,
+                automaticLabel = tabLabel(session.user, session.device, session.port, session.number),
+                color = colors.termProfile(profileColors[session.profile] ?: "grey"),
+                state = when (state) {
+                    SshState.Connecting -> TerminalTabPresentationState.CONNECTING
+                    SshState.Open -> TerminalTabPresentationState.OPEN
+                    is SshState.Reconnecting -> TerminalTabPresentationState.RECONNECTING
+                    is SshState.HostKeyUnknown, is SshState.HostKeyChanged -> TerminalTabPresentationState.ASKS
+                    is SshState.Ended -> TerminalTabPresentationState.ENDED
+                },
+                name = name,
+                keyUsed = keyUsed,
+                openedByAssistant = session.openedBy == SessionOpener.ASSISTANT,
+            )
+        }
+    }
+    TerminalSessionTabs(tabs, selectedId, actions)
+}
+
+/** Shared tab row; the session owner supplies presentation values and actions. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun TerminalSessionTabs(list: List<TerminalTabPresentation>, selectedId: Int, actions: SessionTabActions) {
     val colors = AppTheme.colors
     val row = rememberLazyListState()
     val at = list.indexOfFirst { it.id == selectedId }
@@ -141,8 +188,7 @@ fun SessionTabs(list: List<SshSession>, selectedId: Int, profileColors: Map<Stri
         ) {
             items(list, key = { it.id }) { s ->
                 SessionTab(
-                    s, tabLabel(s.user, s.device, s.port, s.number), on = s.id == selectedId,
-                    dot = colors.termProfile(profileColors[s.profile] ?: "grey"), actions, onRename = { renamingId = s.id },
+                    s, on = s.id == selectedId, actions, onRename = { renamingId = s.id },
                 )
             }
         }
@@ -164,10 +210,9 @@ fun SessionTabs(list: List<SshSession>, selectedId: Int, profileColors: Map<Stri
     }
     val renaming = list.firstOrNull { it.id == renamingId }
     if (renaming != null) {
-        val current by renaming.tabName.collectAsStateWithLifecycle()
         TabNameDialog(
-            current = current?.text,
-            automatic = tabLabel(renaming.user, renaming.device, renaming.port, renaming.number),
+            current = renaming.name?.text,
+            automatic = renaming.automaticLabel,
             onSave = { name ->
                 renamingId = null
                 actions.rename(renaming.id, name)
@@ -267,26 +312,26 @@ private fun TabNameDialog(current: String?, automatic: String, onSave: (String?)
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun SessionTab(s: SshSession, automatic: String, on: Boolean, dot: Color, actions: SessionTabActions, onRename: () -> Unit) {
+private fun SessionTab(s: TerminalTabPresentation, on: Boolean, actions: SessionTabActions, onRename: () -> Unit) {
     val colors = AppTheme.colors
-    val state by s.state.collectAsStateWithLifecycle()
-    val custom by s.tabName.collectAsStateWithLifecycle()
-    // The key this session logged in with (null: a password, or not logged in): the mark after the label; never stored.
-    val keyUsed by s.keyUsed.collectAsStateWithLifecycle()
+    val automatic = s.automaticLabel
+    val state = s.state
+    val custom = s.name
+    val keyUsed = s.keyUsed
     val keyText = keyUsed?.let { keyUsedText(it) }
     val label = chipLabel(automatic, custom)
     val byAssistant = custom?.setBy == NameSetter.ASSISTANT
     val byAssistantText = custom?.let { stringResource(R.string.terminal_tab_named_by_assistant, automatic, isolateName(it.text)) }
-    val connecting = state == SshState.Connecting || state is SshState.Reconnecting
-    val ended = state is SshState.Ended
+    val connecting = state == TerminalTabPresentationState.CONNECTING || state == TerminalTabPresentationState.RECONNECTING
+    val ended = state == TerminalTabPresentationState.ENDED
     var menu by remember { mutableStateOf(false) }
     val stateWord = stringResource(
         when (state) {
-            SshState.Connecting -> R.string.terminal_state_connecting
-            SshState.Open -> R.string.terminal_state_open
-            is SshState.Reconnecting -> R.string.terminal_state_reconnecting
-            is SshState.HostKeyUnknown, is SshState.HostKeyChanged -> R.string.terminal_state_asks
-            is SshState.Ended -> R.string.terminal_state_ended
+            TerminalTabPresentationState.CONNECTING -> R.string.terminal_state_connecting
+            TerminalTabPresentationState.OPEN -> R.string.terminal_state_open
+            TerminalTabPresentationState.RECONNECTING -> R.string.terminal_state_reconnecting
+            TerminalTabPresentationState.ASKS -> R.string.terminal_state_asks
+            TerminalTabPresentationState.ENDED -> R.string.terminal_state_ended
         },
     )
     val menuLabel = stringResource(R.string.terminal_tab_menu)
@@ -337,7 +382,7 @@ private fun SessionTab(s: SshSession, automatic: String, on: Boolean, dot: Color
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Box(Modifier.size(8.dp).background(dot, CircleShape))
+            Box(Modifier.size(8.dp).background(s.color, CircleShape))
             // Ended or failed: a red dot next to the profile's, so the profile still shows.
             if (ended) Box(Modifier.size(8.dp).background(colors.termError, CircleShape))
             if (connecting) {
@@ -393,7 +438,7 @@ private fun SessionTab(s: SshSession, automatic: String, on: Boolean, dot: Color
                 )
             }
             // An assistant session the owner opened stays marked as the assistant's.
-            if (s.openedBy == ru.adsrv.frpjump.ssh.SessionOpener.ASSISTANT) {
+            if (s.openedByAssistant) {
                 Text(
                     stringResource(R.string.terminal_session_by_assistant),
                     fontSize = 12.sp,

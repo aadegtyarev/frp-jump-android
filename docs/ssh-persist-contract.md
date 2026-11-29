@@ -6,12 +6,13 @@ shell instead of pretending that commands continued.
 
 ## Boundary and ownership
 
-This surface owns terminal SSH connection lifetime, reconnect, remote tmux
-identity, recovery and closing. It serves the owner through Terminal and the
-Sessions list. `SshSessions` owns in-memory tabs beyond the terminal screen;
-`SshSession` owns each tab's transport attempts and emulator. A committed tunnel
-close or profile forget closes its tabs. Process death loses local tabs and
-text, not necessarily remote tmux sessions.
+This surface owns FRP terminal SSH connection lifetime, reconnect, remote tmux
+identity, recovery and closing. The owner uses Terminal and the Sessions list.
+`SshSessions` owns in-memory tabs beyond the terminal screen for both adapters.
+`SshSession` owns FRP transport attempts and the emulator. A committed tunnel
+close or profile forget closes the associated FRP tabs. Process death loses
+local tabs and text. Remote tmux sessions can survive.
+[WB Cloud](contract.md#wiren-board-cloud-profiles) defines the gateway adapter's session lifecycle.
 
 UI inherits the [shared UI rules](contract.md#ui-rules): common actions stay
 directly accessible, waiting and failures are visible, and concise controls

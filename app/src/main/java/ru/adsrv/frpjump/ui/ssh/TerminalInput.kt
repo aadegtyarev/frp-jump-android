@@ -5,12 +5,15 @@ import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.ViewConfiguration
+import android.view.View
+import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputConnectionWrapper
 import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
 import com.termux.view.TerminalView
+import com.termux.terminal.TerminalSession
 import kotlin.math.abs
 
 /**
@@ -47,6 +50,47 @@ class TerminalInput(context: Context, val terminal: TerminalView) : FrameLayout(
     /** While Text mode owns the IME, terminal taps must return focus to that editor. */
     var onEditorKeyboard: (() -> Unit)? = null
     var keyboardOnTap: Boolean = false
+    var inputAllowed: () -> Boolean = { true }
+    var onMiddlePaste: () -> Unit = {}
+    private var middleGesture = false
+    private var consumeMouseUp = false
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (event.isFromSource(InputDevice.SOURCE_MOUSE)) {
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) consumeMouseUp = false
+            if (consumeMouseUp && (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL)) {
+                consumeMouseUp = false
+                return true
+            }
+            if (!middleGesture && event.actionMasked == MotionEvent.ACTION_DOWN && event.buttonState and MotionEvent.BUTTON_TERTIARY != 0) {
+                middleGesture = true
+                if (inputAllowed()) onMiddlePaste()
+            }
+            if (middleGesture || event.buttonState and MotionEvent.BUTTON_TERTIARY != 0) {
+                if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) middleGesture = false
+                return true
+            }
+        }
+        return super.dispatchTouchEvent(event)
+    }
+
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        if (event.isFromSource(InputDevice.SOURCE_MOUSE) &&
+            (middleGesture || event.actionButton == MotionEvent.BUTTON_TERTIARY || event.buttonState and MotionEvent.BUTTON_TERTIARY != 0)) {
+            if (!middleGesture && event.actionMasked == MotionEvent.ACTION_BUTTON_PRESS) {
+                middleGesture = true
+                if (inputAllowed()) onMiddlePaste()
+            }
+            if (event.actionMasked == MotionEvent.ACTION_CANCEL ||
+                (event.actionMasked == MotionEvent.ACTION_BUTTON_RELEASE &&
+                    (event.actionButton == MotionEvent.BUTTON_TERTIARY || event.buttonState and MotionEvent.BUTTON_TERTIARY == 0))) {
+                middleGesture = false
+                consumeMouseUp = true
+            }
+            return true
+        }
+        return super.dispatchGenericMotionEvent(event)
+    }
 
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private var tapX = 0f
@@ -93,19 +137,32 @@ class TerminalInput(context: Context, val terminal: TerminalView) : FrameLayout(
         context.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(windowToken, 0)
     }
 
-    private var activeConnection: InputConnection? = null
+    private val inertConnection = object : BaseInputConnection(View(context), true) {
+        override fun sendKeyEvent(event: KeyEvent): Boolean = false
+    }
+    private var activeConnection: InputConnectionWrapper? = null
 
     fun finishComposition() {
-        activeConnection?.finishComposingText()
+        activeConnection?.let { connection ->
+            connection.finishComposingText()
+            connection.setTarget(inertConnection)
+        }
         activeConnection = null
+    }
+
+    fun attachSession(session: TerminalSession) {
+        if (terminal.currentSession === session) return
+        finishComposition()
+        terminal.stopTextSelectionMode()
+        terminal.attachSession(session)
+        if (isFocused && onEditorKeyboard == null) context.getSystemService(InputMethodManager::class.java).restartInput(this)
     }
 
     /** Switching mode finishes the old composition once, then asks the IME for a fresh connection. */
     var directInput: Boolean = true
         set(value) {
             if (field == value) return
-            activeConnection?.finishComposingText()
-            activeConnection = null
+            finishComposition()
             field = value
             if (isFocused) context.getSystemService(InputMethodManager::class.java).restartInput(this)
         }
@@ -113,23 +170,25 @@ class TerminalInput(context: Context, val terminal: TerminalView) : FrameLayout(
     override fun onCheckIsTextEditor() = onEditorKeyboard == null
 
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
-        if (onEditorKeyboard != null) return null
+        if (onEditorKeyboard != null || !inputAllowed()) return null
+        finishComposition()
         val connection = terminal.onCreateInputConnection(outAttrs) ?: return null
         outAttrs.inputType = terminalInputType(directInput)
-        return (if (directInput) ComposingForwarder(connection) else connection).also { activeConnection = it }
+        val target = if (directInput) ComposingForwarder(connection) else connection
+        return InputConnectionWrapper(target, true).also { activeConnection = it }
     }
 
     override fun onKeyPreIme(keyCode: Int, event: KeyEvent) =
-        if (onEditorKeyboard == null) terminal.onKeyPreIme(keyCode, event) else super.onKeyPreIme(keyCode, event)
+        if (onEditorKeyboard == null && inputAllowed()) terminal.onKeyPreIme(keyCode, event) else super.onKeyPreIme(keyCode, event)
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent) =
-        if (onEditorKeyboard == null) terminal.onKeyDown(keyCode, event) else super.onKeyDown(keyCode, event)
+        if (onEditorKeyboard == null && inputAllowed()) terminal.onKeyDown(keyCode, event) else super.onKeyDown(keyCode, event)
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent) =
-        if (onEditorKeyboard == null) terminal.onKeyUp(keyCode, event) else super.onKeyUp(keyCode, event)
+        if (onEditorKeyboard == null && inputAllowed()) terminal.onKeyUp(keyCode, event) else super.onKeyUp(keyCode, event)
 
     override fun onKeyMultiple(keyCode: Int, repeatCount: Int, event: KeyEvent) =
-        if (onEditorKeyboard == null) terminal.onKeyMultiple(keyCode, repeatCount, event) else super.onKeyMultiple(keyCode, repeatCount, event)
+        if (onEditorKeyboard == null && inputAllowed()) terminal.onKeyMultiple(keyCode, repeatCount, event) else super.onKeyMultiple(keyCode, repeatCount, event)
 
     /**
      * Keeps Termux's editable empty: composing text goes to the terminal as

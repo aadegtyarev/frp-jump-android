@@ -1,0 +1,46 @@
+package ru.adsrv.frpjump.wbcloud
+
+import org.junit.Assert.*
+import org.junit.Test
+import ru.adsrv.frpjump.profiles.FakeKeystore
+import ru.adsrv.frpjump.ssh.MemoryStorage
+import ru.adsrv.frpjump.ssh.SshLoginMemory
+import ru.adsrv.frpjump.ssh.SshPasswords
+
+class WbSshLoginTest {
+    @Test fun `identity is scoped and a failed or unremembered attempt keeps the old password`() {
+        val passwords = SshPasswords(MemoryStorage(), FakeKeystore().box("ssh"))
+        val memory = SshLoginMemory(MemoryStorage())
+        fun target(profile: String = "p", org: String = "a", serial: String = "b") =
+            WbSshLogin(profile, org, serial, memory, passwords)
+        val first = target()
+        first.admitted("root", "old", true)
+        assertEquals("old", first.password("root"))
+        assertNull(target("other").password("root"))
+        assertNull(target(org = "other").password("root"))
+        assertNull(target(serial = "other").password("root"))
+        assertNull(first.password("admin"))
+        assertNull(target(org = "a,b", serial = "c").password("root"))
+        assertNull(target(org = "a", serial = "b,c").password("root"))
+        assertNull(passwords.get("p", "[\"a\",\"b\"]", 22, "root"))
+        // A refusal calls no admission; an admitted one-shot login also preserves it.
+        first.admitted("root", "new", false)
+        assertEquals("old", first.password("root"))
+        first.admitted("root", "new", true)
+        assertEquals("new", first.password("root"))
+        first.forgetPassword("root")
+        assertNull(first.password("root"))
+    }
+
+    @Test fun `forgetting profile removes its cloud passwords`() {
+        val passwords = SshPasswords(MemoryStorage(), FakeKeystore().box("ssh"))
+        val memory = SshLoginMemory(MemoryStorage())
+        val first = WbSshLogin("p", "o", "s", memory, passwords)
+        val other = WbSshLogin("q", "o", "s", memory, passwords)
+        first.admitted("root", "one", true)
+        other.admitted("root", "two", true)
+        passwords.forgetProfile("p")
+        assertNull(first.password("root"))
+        assertEquals("two", other.password("root"))
+    }
+}

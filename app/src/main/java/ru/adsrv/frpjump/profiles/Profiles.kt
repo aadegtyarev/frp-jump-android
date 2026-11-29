@@ -97,6 +97,11 @@ class Profiles(
 
     fun runtime(id: String): ProfileRuntime? = _state.value.runtimes[id]
 
+    /** A pending credential write and profile removal must run in order. */
+    internal suspend fun withCurrentRuntime(id: String, expected: ProfileRuntime, action: () -> Unit) = changing.withLock {
+        if (runtime(id) === expected) action()
+    }
+
     /** Tunnels up in all profiles together. */
     val tunnelCount: Flow<Int> = allTunnels { states -> states.values.sumOf { it.tunnels.size } }
 

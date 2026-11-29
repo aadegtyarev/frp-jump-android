@@ -9,10 +9,10 @@ data class TunnelRef(val profile: String, val device: String, val port: Int)
 enum class SessionKind { TERMINAL, MQTT }
 
 /**
- * A session of [kind] through [tunnel]; [live] until it has ended. [id]: its session's id, unique per kind. [key]: the app's key a terminal
+ * A session of [kind], with [tunnel] when it uses one; [live] until it has ended. [id]: its session's id, unique per kind. [key]: the app's key a terminal
  * session logged in with, from the live session only (null: a password, or not logged in yet).
  */
-data class SessionOn(val tunnel: TunnelRef, val live: Boolean, val kind: SessionKind = SessionKind.TERMINAL, val id: Int = 0, val key: SshKeySlot? = null)
+data class SessionOn(val tunnel: TunnelRef?, val live: Boolean, val kind: SessionKind = SessionKind.TERMINAL, val id: Int = 0, val key: SshKeySlot? = null)
 
 /**
  * The terminal sessions through one tunnel: how many, and how many of them have ended. [keys]: the keys the sessions that are still open

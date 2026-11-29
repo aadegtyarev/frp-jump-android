@@ -126,7 +126,7 @@ fun SessionsScreen(
     onAskAssistant: ((List<ChatAttachment>) -> Boolean)? = null,
     onSettings: (() -> Unit)? = null,
 ) {
-    val allTerminals by terminals.sessions.collectAsStateWithLifecycle()
+    val allTerminals by terminals.ownerTabs.collectAsStateWithLifecycle()
     val everyTerminal by terminals.all.collectAsStateWithLifecycle()
     val remembered by (assistant?.entries ?: remember { kotlinx.coroutines.flow.MutableStateFlow(emptyList<ru.adsrv.frpjump.assistant.AssistantSessions.Entry>()) }).collectAsStateWithLifecycle()
     val problems by (assistant?.ownerProblems ?: remember { kotlinx.coroutines.flow.MutableStateFlow(emptyMap<ru.adsrv.frpjump.ssh.SessionKey, ru.adsrv.frpjump.assistant.OwnerSessionProblem>()) }).collectAsStateWithLifecycle()
@@ -134,7 +134,10 @@ fun SessionsScreen(
     val allExplorers by mqtt.sessions.collectAsStateWithLifecycle()
     val gone by hidden.collectAsStateWithLifecycle()
     val list = remember(allTerminals, gone) {
-        allTerminals.filterNot { sessionHidden(gone, SessionKind.TERMINAL, it.id, TunnelRef(it.profile, it.device, it.port)) }
+        allTerminals.filterNot { tab ->
+            if (tab is SshSession) sessionHidden(gone, SessionKind.TERMINAL, tab.id, TunnelRef(tab.profile, tab.device, tab.port))
+            else ru.adsrv.frpjump.undo.PendingUndo.sessionKey(SessionKind.TERMINAL, tab.id) in gone
+        }
     }
     val explorers = remember(allExplorers, gone) {
         allExplorers.filterNot { sessionHidden(gone, SessionKind.MQTT, it.id, TunnelRef(it.profile, it.device, it.port)) }
@@ -165,7 +168,12 @@ fun SessionsScreen(
     BackHandler(enabled = selected.isNotEmpty()) { selected = emptySet() }
     fun matches(vararg values: String): Boolean = query.isBlank() || values.any { searchMatches(it, query.trim()) }
     val terminalNames = list.associate { session -> session.id to session.tabName.collectAsStateWithLifecycle().value }
-    val shownTerminals = list.filter { matches(sessionDisplayTitle(terminalNames[it.id], it.number, terminalTitle), terminalSessionLabel(it, terminalNames[it.id]), sessionIdentity(it.user, it.device, it.port, profileLabel(it.profile, profileNames)), it.port.toString(), it.title, it.device, it.user, it.profile, profileNames[it.profile].orEmpty()) }
+    val shownTerminals = list.filter { tab ->
+        val frp = tab as? SshSession
+        matches(sessionDisplayTitle(terminalNames[tab.id], tab.number, terminalTitle),
+            if (frp != null) terminalSessionLabel(frp, terminalNames[tab.id]) else "${tab.user}@${tab.device}",
+            tab.device, tab.user, tab.profile, profileNames[tab.profile].orEmpty(), frp?.port?.toString().orEmpty(), frp?.title.orEmpty())
+    }
     val shownMqtt = explorers.filter { matches(it.device, it.port.toString(), it.profile, profileNames[it.profile].orEmpty()) }
     val shownAssistant = mine.filter { matches(it.title, sessionIdentity(it.user, it.device, it.port, profileLabel(it.profile, profileNames)), it.port.toString(), it.device, it.user, it.profile, profileNames[it.profile].orEmpty()) }
     val shownRefs = (shownTerminals.map { SessionRef(SessionKind.TERMINAL, it.id) } +
@@ -176,7 +184,7 @@ fun SessionsScreen(
         profileId = session.profile, device = session.device, port = session.port, connectionId = session.connectionId, sessionId = session.id)
     fun savedContext(row: AssistantRow) = ChatAttachment("saved_ssh_session", "${row.title} · ${row.user}@${row.device}:${row.port} · ${profileLabel(row.profile, profileNames)}".take(256),
         profileId = row.profile, device = row.device, port = row.port, user = row.user, sessionId = row.id, sessionKey = row.sessionKey, reference = row.session?.assistantReference.orEmpty())
-    fun selectedContext(): List<ChatAttachment> = list.filter { SessionRef(SessionKind.TERMINAL, it.id) in selected }.map(::terminalContext) +
+    fun selectedContext(): List<ChatAttachment> = list.filterIsInstance<SshSession>().filter { SessionRef(SessionKind.TERMINAL, it.id) in selected }.map(::terminalContext) +
         explorers.filter { SessionRef(SessionKind.MQTT, it.id) in selected }.map(::mqttContext) + mine.filter { SessionRef(SessionKind.TERMINAL, it.sessionId) in selected }.map(::savedContext)
     fun toggle(ref: SessionRef) { selected = if (ref in selected) selected - ref else selected + ref }
     LaunchedEffect(shownRefs) { selected = selected intersect shownRefs }
@@ -215,7 +223,7 @@ fun SessionsScreen(
                 IconButton(onClick = { selected = emptySet() }) { Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.search_close), tint = colors.ink) }
                 Text(stringResource(R.string.tunnels_selected_count, (selected intersect shownRefs).size), modifier = Modifier.weight(1f), color = colors.ink)
                 IconButton(onClick = { selected = shownRefs }, modifier = Modifier.testTag("sessions_select_all")) { Icon(ru.adsrv.frpjump.ui.SelectAllGlyph, contentDescription = stringResource(R.string.tunnels_select_all), tint = colors.ink) }
-                if (onAskAssistant != null) IconButton(onClick = { if (onAskAssistant(selectedContext())) selected = emptySet() }, modifier = Modifier.testTag("sessions_ask_selected")) {
+                if (onAskAssistant != null) IconButton(enabled = list.none { it !is SshSession && SessionRef(SessionKind.TERMINAL, it.id) in selected }, onClick = { if (onAskAssistant(selectedContext())) selected = emptySet() }, modifier = Modifier.testTag("sessions_ask_selected")) {
                     Icon(ru.adsrv.frpjump.ui.AssistantGlyph, contentDescription = stringResource(R.string.terminal_ask_assistant), tint = colors.ink)
                 }
                 IconButton(onClick = { close.closeSelected(selected intersect shownRefs); selected = emptySet() }, modifier = Modifier.testTag("sessions_close_selected"), enabled = (selected intersect shownRefs).isNotEmpty()) { Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.sessions_close_selected, (selected intersect shownRefs).size), tint = colors.error) }
@@ -244,11 +252,15 @@ fun SessionsScreen(
         }
         items(shownTerminals, key = { "t${it.id}" }) { session ->
             val ref = SessionRef(SessionKind.TERMINAL, session.id)
-            SessionAskRow(openAsk, "terminal:${session.id}", onAskAssistant?.let { ask -> { ask(listOf(terminalContext(session))); Unit } }, selected.isNotEmpty()) {
-            SelectableTunnelRow(listOfNotNull(sessionDisplayTitle(terminalNames[session.id], session.number, terminalTitle), sessionIdentity(session.user, session.device, session.port, profileLabel(session.profile, profileNames)), assistantLabel.takeIf { session.openedBy == ru.adsrv.frpjump.ssh.SessionOpener.ASSISTANT }).joinToString(", "), selected.isNotEmpty(), ref in selected, { toggle(ref) }) {
-                TerminalLine(session, profileColors[session.profile], profileLabel(session.profile, profileNames), session.tabNameKey()?.let { problems[it] },
-                    onRecover = { onOpenDeviceTunnels(session.profile, session.device) }, onClose = { close.terminal(session.id) }, onLongClick = { toggle(ref) }, selecting = selected.isNotEmpty()) { onOpenTerminal(session.id) }
-            }
+            val frp = session as? SshSession
+            val identity = if (frp != null) sessionIdentity(frp.user, frp.device, frp.port, profileLabel(frp.profile, profileNames))
+                else "${session.user}@${session.device} · ${profileLabel(session.profile, profileNames)}"
+            SessionAskRow(openAsk, "terminal:${session.id}", if (frp != null) onAskAssistant?.let { ask -> { ask(listOf(terminalContext(frp))); Unit } } else null, selected.isNotEmpty()) {
+                SelectableTunnelRow(listOfNotNull(sessionDisplayTitle(terminalNames[session.id], session.number, terminalTitle), identity,
+                    assistantLabel.takeIf { frp?.openedBy == ru.adsrv.frpjump.ssh.SessionOpener.ASSISTANT }).joinToString(", "), selected.isNotEmpty(), ref in selected, { toggle(ref) }) {
+                    TerminalLine(session, profileColors[session.profile], profileLabel(session.profile, profileNames), frp?.tabNameKey()?.let { problems[it] },
+                        onRecover = { onOpenDeviceTunnels(session.profile, session.device) }, onClose = { close.terminal(session.id) }, onLongClick = { toggle(ref) }, selecting = selected.isNotEmpty()) { onOpenTerminal(session.id) }
+                }
             }
         }
         items(shownMqtt, key = { "m${it.id}" }) { session ->
@@ -317,12 +329,14 @@ internal fun AssistantLine(row: AssistantRow, onOpen: () -> Unit, onClose: () ->
 }
 
 @Composable
-private fun TerminalLine(session: SshSession, profileColor: String?, profileName: String, problem: ru.adsrv.frpjump.assistant.OwnerSessionProblem?, onRecover: () -> Unit, onClose: () -> Unit, onLongClick: () -> Unit, selecting: Boolean, onClick: () -> Unit) {
+private fun TerminalLine(session: ru.adsrv.frpjump.ssh.TerminalTab, profileColor: String?, profileName: String, problem: ru.adsrv.frpjump.assistant.OwnerSessionProblem?, onRecover: () -> Unit, onClose: () -> Unit, onLongClick: () -> Unit, selecting: Boolean, onClick: () -> Unit) {
     val colors = AppTheme.colors
     val state by session.state.collectAsStateWithLifecycle()
     val (text, color) = terminalStateText(state)
-    val assistantOwned = session.openedBy == ru.adsrv.frpjump.ssh.SessionOpener.ASSISTANT
-    val detail = sessionIdentity(session.user, session.device, session.port, profileName)
+    val frp = session as? SshSession
+    val assistantOwned = frp?.openedBy == ru.adsrv.frpjump.ssh.SessionOpener.ASSISTANT
+    val detail = if (frp != null) sessionIdentity(frp.user, frp.device, frp.port, profileName)
+        else "${session.user}@${session.device} · $profileName"
     val failure = problem?.let { stringResource(ru.adsrv.frpjump.ui.ownerSessionProblemText(it)) }
     val name by session.tabName.collectAsStateWithLifecycle()
     val title = sessionDisplayTitle(name, session.number, stringResource(R.string.terminal))

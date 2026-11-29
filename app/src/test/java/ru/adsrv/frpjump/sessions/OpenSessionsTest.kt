@@ -63,4 +63,15 @@ class OpenSessionsTest {
         hidden.value = emptySet()
         assertEquals(listOf(shell, other, explorer), open.through.first())
     }
+    @Test
+    fun `a terminal without a tunnel counts and hides only by its own id`() = runBlocking {
+        val cloud = SessionOn(null, true, SessionKind.TERMINAL, id = 42)
+        terminals.value = listOf(cloud)
+        hidden.value = setOf(PendingUndo.tunnelKey("p1", "dev-a", 22))
+        assertEquals(listOf(cloud), open.now())
+        assertEquals(1, open.liveCount.first())
+        hidden.value = setOf(PendingUndo.sessionKey(SessionKind.TERMINAL, 42))
+        assertEquals(emptyList<SessionOn>(), open.now())
+    }
+
 }

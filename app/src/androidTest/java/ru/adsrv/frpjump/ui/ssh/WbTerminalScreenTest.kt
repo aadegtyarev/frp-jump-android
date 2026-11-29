@@ -5,6 +5,7 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.os.SystemClock
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -27,6 +28,20 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import ru.adsrv.frpjump.R
+import ru.adsrv.frpjump.FrpJumpApp
+import ru.adsrv.frpjump.sessions.OpenSessions
+import ru.adsrv.frpjump.sessions.SessionCloser
+import ru.adsrv.frpjump.snippets.SnippetStore
+import ru.adsrv.frpjump.ssh.*
+import ru.adsrv.frpjump.store.SecretBox
+import ru.adsrv.frpjump.store.TextStorage
+import ru.adsrv.frpjump.tunnel.SessionKind
+import ru.adsrv.frpjump.undo.PendingUndo
+import ru.adsrv.frpjump.wbcloud.WbTerminalAuth
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.flowOf
 import ru.adsrv.frpjump.ui.FrpJumpTheme
 import ru.adsrv.frpjump.wbcloud.WbTerminalSession
 import ru.adsrv.frpjump.wbcloud.WbTerminalTarget
@@ -63,45 +78,75 @@ class WbTerminalScreenTest {
         assertEquals(args.getString("composerFontScale")?.toFloat() ?: 1f, compose.activity.resources.configuration.fontScale, 0.01f)
     }
 
-    @Test fun loginOpenAndBackClosesSyntheticSession() {
+    private class Memory : TextStorage {
+        var text: String? = null
+        override fun read() = text
+        override fun write(text: String) { this.text = text }
+        override fun delete() { text = null }
+    }
+    private val box = object : SecretBox {
+        override fun seal(plain: String): String = error("No persistent secrets")
+        override fun open(sealed: String): String = error("No persistent secrets")
+        override fun destroy() = Unit
+    }
+
+    @Test fun sharedLoginAndTerminalOwnSyntheticSession() {
+        val app = compose.activity.application as FrpJumpApp
+        val job = SupervisorJob()
+        val scope = CoroutineScope(job + Dispatchers.Main)
+        val env = SshEnvironment(SshKeyStore(Memory(), box), SshPasswords(Memory(), box), { "synthetic" }, TmuxNames(Memory()))
+        val registry = SshSessions(app, app.notices, env, flowOf(emptySet()), scope, hidden = app.pendingUndo.hidden)
+        val all = OpenSessions(registry.through, registry::throughNow, flowOf(emptyList()), { emptyList() }, app.pendingUndo.hidden)
+        val closer = SessionCloser(app.pendingUndo, closeTerminal = { registry.close(it) }, closeMqtt = {})
+        val keyLogin = KeyLoginFlow(KeyInstaller(env, registry), scope)
+        val snippets = SnippetStore(Memory(), Memory())
         val socket = Socket()
-        val session = WbTerminalSession().apply {
+        val connection = WbTerminalSession().apply {
             attach(socket)
             listener.onOpen(socket, Response.Builder().request(socket.request()).protocol(Protocol.HTTP_1_1).code(101).message("synthetic").build())
         }
         val target = WbTerminalTarget("cloud", "org", "id-1", "WB-001", "Controller")
-        var showing by mutableStateOf(true)
-        var openedTarget: WbTerminalTarget? = null
+        var id by mutableStateOf<Int?>(null)
         var openedUser: String? = null
         var openedPassword: String? = null
         compose.setContent {
-            CompositionLocalProvider(LocalContext provides localized, LocalConfiguration provides localized.resources.configuration) {
+            CompositionLocalProvider(
+                LocalContext provides localized,
+                LocalConfiguration provides localized.resources.configuration,
+                LocalActivityResultRegistryOwner provides compose.activity,
+            ) {
                 FrpJumpTheme(mode = ru.adsrv.frpjump.settings.ThemeMode.DARK) {
-                    if (showing) WbTerminalScreen(target, { showing = false }) { identity, user, password ->
-                        openedTarget = identity
-                        openedUser = user; openedPassword = password
-                        session.listener.onMessage(socket, "synthetic@controller:~$ ".encodeUtf8())
-                        session
-                    }
+                    val current = id
+                    if (current == null) SshLoginDialog(target.title, SshLogin(method = SshAuthMethod.PASSWORD), { false },
+                        onConnect = { _, _, _, _ -> }, onDismiss = {}, confirmLabel = localized.getString(R.string.wb_sign_in),
+                        wb = WbLoginDialog(onConnect = { user, auth, _ ->
+                            openedUser = user
+                            openedPassword = (auth as WbTerminalAuth.Password).value
+                            id = registry.openWb(target, user, opener = {
+                                connection.listener.onMessage(socket, "synthetic@controller:~$ ".encodeUtf8())
+                                connection
+                            }).id
+                        }, hasPasswordToForget = { false }, onForgetPassword = {}))
+                    else TerminalScreen(registry, all, snippets, app.pendingUndo, closer, emptyMap(), initialId = current,
+                        onBack = {}, onOpenFiles = {}, rememberLogin = { _, _ -> }, keyLogin = keyLogin, keyLoginTarget = { null })
                 }
             }
         }
-        compose.onNodeWithText(localized.getString(R.string.ssh_method_password)).assertIsDisplayed()
+        val password = compose.onNode(hasSetTextAction() and hasText(localized.getString(R.string.ssh_method_password)))
+        password.performScrollTo().assertIsDisplayed()
         capture("wb-terminal-login")
-        compose.onNodeWithText(localized.getString(R.string.ssh_method_password)).performTextInput("synthetic-password")
+        password.performTextInput("synthetic-password")
         compose.onNodeWithText(localized.getString(R.string.wb_sign_in)).performClick()
-        compose.waitUntil(5_000) { openedUser != null }
-        assertEquals(target, openedTarget)
+        compose.waitUntil(5_000) { openedUser != null && registry.ownerTabs.value.firstOrNull()?.state?.value == SshState.Open }
         assertEquals("root", openedUser)
         assertEquals("synthetic-password", openedPassword)
-        compose.onNodeWithText("● root · 1").assertIsDisplayed()
+        compose.onNodeWithContentDescription("root · Controller · 1, " + localized.getString(R.string.terminal_state_open)).assertIsDisplayed()
         capture("wb-terminal-open")
-        compose.onNodeWithContentDescription(localized.getString(R.string.back)).performClick()
-        compose.onNodeWithText(localized.getString(R.string.wb_terminal_leave_text)).assertIsDisplayed()
-        capture("wb-terminal-leave")
-        compose.onNodeWithText(localized.getString(R.string.close)).performClick()
+        compose.onNodeWithContentDescription("root · Controller · 1, " + localized.getString(R.string.terminal_state_open)).performClick()
+        compose.onNodeWithText(localized.getString(R.string.terminal_close_session)).performClick()
+        compose.runOnIdle { app.pendingUndo.commit(PendingUndo.sessionKey(SessionKind.TERMINAL, id!!)) }
         compose.waitUntil(5_000) { socket.cancelled.get() }
-        assertFalse(showing)
+        job.cancel()
     }
 
     private fun capture(name: String) {

@@ -17,8 +17,8 @@ import ru.adsrv.frpjump.undo.PendingUndo
  * disconnected ([hidden] is [PendingUndo.hidden]). It still runs; Undo
  * shows it again as it is.
  */
-fun sessionHidden(hidden: Set<String>, kind: SessionKind, id: Int, tunnel: TunnelRef): Boolean =
-    PendingUndo.sessionKey(kind, id) in hidden || PendingUndo.tunnelKey(tunnel.profile, tunnel.device, tunnel.port) in hidden
+fun sessionHidden(hidden: Set<String>, kind: SessionKind, id: Int, tunnel: TunnelRef?): Boolean =
+    PendingUndo.sessionKey(kind, id) in hidden || (tunnel != null && PendingUndo.tunnelKey(tunnel.profile, tunnel.device, tunnel.port) in hidden)
 
 /** [sessionHidden] of [session]. */
 fun sessionHidden(hidden: Set<String>, session: SessionOn): Boolean = sessionHidden(hidden, session.kind, session.id, session.tunnel)

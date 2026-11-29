@@ -10,6 +10,7 @@ import com.termux.terminal.TerminalEmulator
 import com.termux.terminal.WcWidth
 import com.termux.view.TerminalView
 import ru.adsrv.frpjump.ssh.SshSession
+import ru.adsrv.frpjump.ssh.TerminalTab
 import ru.adsrv.frpjump.ssh.SshState
 import kotlin.math.abs
 
@@ -42,7 +43,7 @@ import kotlin.math.abs
  */
 class TerminalTap(
     private val view: TerminalView,
-    private val session: () -> SshSession,
+    private val session: () -> TerminalTab,
     private val showKeyboard: () -> Unit,
     private val onLink: (String) -> Unit,
 ) {
@@ -59,7 +60,7 @@ class TerminalTap(
         val s = session()
         if (view.currentSession !== s.terminal.session) return false
         val emulator = view.mEmulator ?: return false
-        val tmux = s.tmux.inUse
+        val tmux = (s as? SshSession)?.tmux?.inUse == true
         val (column, row) = view.getColumnAndRow(event, true)
         val grid = BufferGrid(emulator)
         val onShellLine = s.state.value == SshState.Open && (tmux || !emulator.isAlternateBufferActive)
@@ -81,10 +82,11 @@ class TerminalTap(
             return true
         }
         // A tap while tmux has not answered the last one is dropped, not sent on as a click.
+        val frp = s as? SshSession ?: return false
         val asked = gate.tap(
-            session = s,
+            session = frp,
             screen = line,
-            ask = { answered -> s.askTapToShell { answer -> view.post { answered(answer) } } },
+            ask = { answered -> frp.askTapToShell { answer -> view.post { answered(answer) } } },
             screenNow = { s.terminal.session.emulator?.let { cursorLineState(BufferGrid(it), it.cursorRow, it.cursorCol) }.orEmpty() },
             act = { action ->
                 when (action) {
@@ -99,7 +101,7 @@ class TerminalTap(
         return true
     }
 
-    private fun sendArrows(s: SshSession, moves: Int) {
+    private fun sendArrows(s: TerminalTab, moves: Int) {
         val terminal = s.terminal.session
         val emulator = terminal.emulator ?: return
         if (moves == 0 || !terminal.isRunning) return
@@ -116,7 +118,7 @@ class TerminalTap(
      * Writes [pieces] from [index] on, one per main-thread turn: keys typed
      * meanwhile go between whole arrows, never inside one.
      */
-    private fun writePieces(s: SshSession, pieces: List<String>, index: Int) {
+    private fun writePieces(s: TerminalTab, pieces: List<String>, index: Int) {
         val terminal = s.terminal.session
         if (index < pieces.size && terminal.isRunning) {
             terminal.write(pieces[index])
@@ -129,7 +131,7 @@ class TerminalTap(
     }
 
     /** The click the view would have sent for the tap at [column], [row] (screen cells, from 0). */
-    private fun click(s: SshSession, column: Int, row: Int) {
+    private fun click(s: TerminalTab, column: Int, row: Int) {
         val emulator = s.terminal.session.emulator ?: return
         if (!emulator.isMouseTrackingActive) return
         emulator.sendMouseEvent(TerminalEmulator.MOUSE_LEFT_BUTTON, column + 1, row + 1, true)
@@ -203,8 +205,8 @@ internal class BufferGrid(emulator: TerminalEmulator) : TapGrid {
 }
 
 /** The links on the rows [session] shows now (scrolled back into the history too), each once, in reading order; empty when the view shows another session. */
-internal fun TerminalView.screenLinks(session: SshSession): List<String> {
+internal fun TerminalView.screenLinks(session: TerminalTab): List<String> {
     if (currentSession !== session.terminal.session) return emptyList()
     val emulator = mEmulator ?: return emptyList()
-    return linksOnScreen(BufferGrid(emulator), session.tmux.inUse, topRow)
+    return linksOnScreen(BufferGrid(emulator), (session as? SshSession)?.tmux?.inUse == true, topRow)
 }
