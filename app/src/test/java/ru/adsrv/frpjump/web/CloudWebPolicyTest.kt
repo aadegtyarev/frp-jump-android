@@ -4,7 +4,6 @@ import org.junit.Assert.*
 import org.junit.Test
 import ru.adsrv.frpjump.ui.web.cloudMessage
 import ru.adsrv.frpjump.wbcloud.WbWebTarget
-import ru.adsrv.frpjump.ui.web.cloudLoopback
 import ru.adsrv.frpjump.ui.web.cloudWebAllowed
 
 class CloudWebPolicyTest {
@@ -25,7 +24,7 @@ class CloudWebPolicyTest {
 
     @Test fun loopbackRequestsAreBlocked() {
         for (url in listOf("http://localhost/", "https://127.0.0.2:9000/", "http://[::1]/", "http://a.localhost/"))
-            assertTrue(url, cloudLoopback(url))
-        assertFalse(cloudLoopback("https://wb-001.http.wirenboard.cloud/"))
+            assertFalse(url, cloudWebAllowed(url, "WB-001"))
+        assertTrue(cloudWebAllowed("https://wb-001.http.wirenboard.cloud/", "WB-001"))
     }
 }

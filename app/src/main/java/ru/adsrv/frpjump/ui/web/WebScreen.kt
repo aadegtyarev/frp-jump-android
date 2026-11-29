@@ -210,6 +210,7 @@ fun WebScreen(profile: String, device: String, localPort: Int, targetPort: Int, 
     val jsDialogs = remember(webView) { JsDialogs() }
 
     DisposableEffect(webView) {
+        val cloudProfile = cloud?.let { WebViewCompat.getProfile(webView) }
         configure(
             webView, context, localPort, cloud = cloud,
             onPage = { pageUrl, event ->
@@ -293,15 +294,14 @@ fun WebScreen(profile: String, device: String, localPort: Int, targetPort: Int, 
         webView.clearSslPreferences()
         val sites = app.webSites
         var alive = true
-        val siteDevice = if (cloud != null) "wb-cloud:$device" else device
         if (cloud != null) {
-            clearCloudData(WebViewCompat.getProfile(webView)) {
+            clearCloudData(checkNotNull(cloudProfile)) {
                 if (alive) { loadIssued = true; webView.loadUrl(first) }
             }
-        } else if (sites.isOther(profile, siteDevice, localPort)) {
+        } else if (sites.isOther(profile, device, localPort)) {
             // Another device (or port) than last time: its cookies must not reach this one.
             clearWebData(webView) {
-                sites.remember(profile, siteDevice, localPort)
+                sites.remember(profile, device, localPort)
                 if (alive) {
                     loadIssued = true
                     webView.loadUrl(first)
@@ -319,7 +319,7 @@ fun WebScreen(profile: String, device: String, localPort: Int, targetPort: Int, 
             // may only be destroyed.
             (webView.parent as? ViewGroup)?.removeView(webView)
             if (!rendererGone) webView.stopLoading()
-            if (cloud != null) clearCloudData(WebViewCompat.getProfile(webView)) {}
+            if (cloudProfile != null) clearCloudData(cloudProfile) {}
             webView.destroy()
         }
     }
@@ -634,7 +634,7 @@ internal fun configure(
          */
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
             val target = request.url.toString()
-            if (cloud != null) return if (cloudWebAllowed(target, cloud.serial) && !cloudLoopback(target)) null else blockedWebResponse()
+            if (cloud != null) return if (cloudWebAllowed(target, cloud.serial)) null else blockedWebResponse()
             if (!isLoopbackHttpUrl(target) || isTunnelUrl(target, tunnelPort)) return null
             return WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", emptyMap(), ByteArrayInputStream(ByteArray(0)))
         }
@@ -834,11 +834,7 @@ private fun useHttp(context: Context, profile: String, device: String, port: Int
 
 internal fun cloudWebAllowed(value: String, serial: String): Boolean = validWbWebUrl(serial, value)
 
-internal fun cloudLoopback(value: String): Boolean {
-    val host = value.toHttpUrlOrNull()?.host ?: return true
-    return host == "localhost" || host.endsWith(".localhost") || host == "::1" ||
-        host.startsWith("127.") || host.startsWith("::ffff:127.")
-}
+
 
 internal fun cloudMessage(value: String?, cloud: WbWebTarget?): String {
     val text = value.orEmpty()
