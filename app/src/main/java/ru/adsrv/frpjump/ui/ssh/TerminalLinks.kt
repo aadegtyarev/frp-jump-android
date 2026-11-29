@@ -332,7 +332,8 @@ internal fun rowChains(grid: TapGrid, hardWrapped: Boolean, from: Int, to: Int):
             }
         }
         val indent = if (row < to && hardWrapped && !grid.wraps(row)) enclosedContinuationIndent(grid, row) else null
-        val joins = row < to && (grid.wraps(row) || (hardWrapped && (indent != null || runsIntoNextRow(grid, row, text))))
+        val joins = row < to && !sentenceBoundary(grid, row, text) &&
+            (grid.wraps(row) || (hardWrapped && (indent != null || runsIntoNextRow(grid, row, text))))
         skipIndent = indent ?: 0
         if (!joins || row == to) {
             chains += RowChain(first, row, text.toString(), columns, starts.toIntArray())
@@ -399,7 +400,30 @@ private fun runsIntoNextRow(grid: TapGrid, row: Int, text: CharSequence): Boolea
     var tokenStart = text.length
     while (tokenStart > 0 && text.length - tokenStart <= MAX_LINK_CHARS && !endsLink(Character.codePointBefore(text, tokenStart))) tokenStart -= Character.charCount(Character.codePointBefore(text, tokenStart))
     if (text.length - tokenStart > MAX_LINK_CHARS) return false
-    return SCHEME.containsMatchIn(text.subSequence(tokenStart, text.length))
+    if (!SCHEME.containsMatchIn(text.subSequence(tokenStart, text.length))) return false
+    return true
+}
+
+/** A styled sentence after an address ending in a slash, at a row boundary. */
+private fun sentenceBoundary(grid: TapGrid, row: Int, text: CharSequence): Boolean {
+    val last = grid.columns - 1
+    if (last < 1 || !text.endsWith("/.")) return false
+    val punctuationStyle = grid.style(row, last) ?: return false
+    if (punctuationStyle == grid.style(row, last - 1) || punctuationStyle != grid.style(row + 1, 0)) return false
+    if (!startsSentence(grid, row + 1)) return false
+    return findLinks(text.toString()).lastOrNull()?.end == text.length - 1
+}
+
+private fun startsSentence(grid: TapGrid, row: Int): Boolean {
+    val line = buildString {
+        for (column in 0 until grid.columns) if (!grid.isWideTail(row, column)) append(grid.text(row, column))
+    }
+    val words = line.trimEnd().split(Regex("\\s+"), limit = 3)
+    if (words.size < 2 || words[0].length < 2 || words[1].isEmpty()) return false
+    val first = words[0].codePointAt(0)
+    val secondIndex = Character.charCount(first)
+    return Character.isUpperCase(first) && secondIndex < words[0].length &&
+        Character.isLowerCase(words[0].codePointAt(secondIndex)) && Character.isLetter(words[1].codePointAt(0))
 }
 
 private fun String.codePointAtOrSpace(): Int = if (isEmpty()) ' '.code else codePointAt(0)

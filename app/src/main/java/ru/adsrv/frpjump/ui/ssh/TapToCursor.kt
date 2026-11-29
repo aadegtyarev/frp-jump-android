@@ -24,6 +24,9 @@ interface TapGrid {
 
     /** The text in column [column] of [row] (a space when blank, empty for a wide character's right half). */
     fun text(row: Int, column: Int): String
+
+    /** The cell's terminal style, when available. */
+    fun style(row: Int, column: Int): Long? = null
 }
 
 /** The most arrow keys one tap sends. */

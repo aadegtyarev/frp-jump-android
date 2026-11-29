@@ -169,7 +169,9 @@ class LinkSheetTest {
         }
     }
 
-    private fun wrappedFromBuffer(row: Int, column: Int): String {
+    private val wrappedFeed = "\u001b[?1049h\u001b[1;1H  (https://art.example/abc123456\u001b[2;1H  suffix) next\u001b[3;1Hprompt"
+
+    private fun wrappedFromBuffer(feed: String, columns: Int, row: Int, column: Int): String {
         val output = object : com.termux.terminal.TerminalOutput() {
             override fun write(data: ByteArray, offset: Int, count: Int) = Unit
             override fun titleChanged(oldTitle: String?, newTitle: String?) = Unit
@@ -178,25 +180,42 @@ class LinkSheetTest {
             override fun onBell() = Unit
             override fun onColorsChanged() = Unit
         }
-        val emulator = com.termux.terminal.TerminalEmulator(output, 32, 3, 12, 24, 100, null)
-        val bytes = "\u001b[?1049h\u001b[1;1H  (https://art.example/abc123456\u001b[2;1H  suffix) next\u001b[3;1Hprompt".toByteArray()
+        val emulator = com.termux.terminal.TerminalEmulator(output, columns, 3, 12, 24, 100, null)
+        val bytes = feed.toByteArray()
         emulator.append(bytes, bytes.size)
         return checkNotNull(linkAt(BufferGrid(emulator), true, row, column))
     }
 
     @Test fun wrappedBufferAddressCopiesInFull() {
         val address = "https://art.example/abc123456suffix"
-        show(wrappedFromBuffer(0, 6)); address().assertTextEquals(address)
+        show(wrappedFromBuffer(wrappedFeed, 32, 0, 6)); address().assertTextEquals(address)
         compose.onNodeWithTag("link_copy").performScrollTo().performClick()
         compose.runOnIdle { assertEquals(address, compose.activity.getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.text?.toString()) }
     }
 
     @Test fun wrappedBufferAddressOpensInFull() {
         val address = "https://art.example/abc123456suffix"
-        show(wrappedFromBuffer(1, 3)); address().assertTextEquals(address)
+        show(wrappedFromBuffer(wrappedFeed, 32, 1, 3)); address().assertTextEquals(address)
         shot("wrapped")
         compose.onNodeWithTag("link_open").performScrollTo().performClick()
         compose.runOnIdle { assertEquals(listOf(address), opened) }
+    }
+
+    @Test fun styledLoopbackBeforeProseCopiesOnlyTheAddress() {
+        val link = "http://127.0.0.1:18081/v1/bootstrap/"
+        val feed = "\u001b[?1049h\u001b[1;1H\u001b[35m$link\u001b[0m.\u001b[2;1HНужно сверить SHA-256 обоих файлов\u001b[3;1Hprompt"
+        show(wrappedFromBuffer(feed, link.length + 1, 0, 5))
+        address().assertTextEquals(link)
+        compose.onNodeWithTag("link_note").assertTextEquals(text(R.string.link_remote))
+        noOpen()
+        compose.onNodeWithTag("link_copy").performScrollTo().assertIsDisplayed()
+        shot("loopback-prose")
+        compose.onNodeWithTag("link_copy").performClick()
+        compose.runOnIdle {
+            assertEquals(link, compose.activity.getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.text?.toString())
+            assertEquals(1, dismissed)
+            assertTrue(opened.isEmpty())
+        }
     }
 
     @Test fun aNonLatinDomainShowsAndOpensPunycodeAndSaysWhatTheTextWas() {

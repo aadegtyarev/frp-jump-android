@@ -52,6 +52,60 @@ class TerminalBufferLinksTest {
         assertEquals("https://b.example/y", linkAt(h, true, 1, 4))
         assertEquals(listOf("https://a.example/xx", "https://b.example/y"), linksOnScreen(h, true))
     }
+    @Test fun `tmux sentence after a link at the margin is not copied into the address`() {
+        for ((address, prose) in listOf(
+            "http://127.0.0.1:18081/v1/bootstrap/" to "Нужно сверить данные",
+            "https://example.org/a/" to "Please check this",
+        )) {
+            val columns = address.length + 1
+            val e = emulator(columns = columns, rows = 3)
+            e.feed("\u001b[?1049h\u001b[1;1H\u001b[35m$address\u001b[0m.\u001b[2;1H$prose\u001b[3;1Hprompt")
+            val g = BufferGrid(e)
+            assertFalse(g.wraps(0))
+            assertNotEquals(g.style(0, columns - 2), g.style(0, columns - 1))
+            assertEquals(g.style(0, columns - 1), g.style(1, 0))
+            assertEquals(address, linkAt(g, true, 0, 5))
+            assertNull(linkAt(g, true, 1, 0))
+            assertEquals(listOf(address), linksOnScreen(g, true))
+        }
+    }
+
+    @Test fun `styled sentence remains separate across an emulator wrap`() {
+        val address = "https://example.org/a/"
+        val e = emulator(columns = address.length + 1, rows = 3)
+        e.feed("\u001b[35m$address\u001b[0m.Нужно сверить данные")
+        val g = BufferGrid(e)
+        assertTrue(g.wraps(0))
+        assertEquals(address, linkAt(g, false, 0, 5))
+        assertNull(linkAt(g, false, 1, 0))
+        assertEquals(listOf(address), linksOnScreen(g, false))
+    }
+
+    @Test fun `same styled ambiguous margin stays joined`() {
+        val prefix = "https://example.org/."
+        val e = emulator(columns = prefix.length, rows = 3)
+        e.feed("\u001b[?1049h\u001b[1;1H$prefix\u001b[2;1HДокументы далее\u001b[3;1Hprompt")
+        val g = BufferGrid(e)
+        assertEquals(g.style(0, prefix.length - 2), g.style(0, prefix.length - 1))
+        assertEquals("${prefix}Документы", linkAt(g, true, 0, 5))
+    }
+
+    @Test fun `tmux margin continuations preserve dotted and Unicode paths`() {
+        for ((prefix, suffix) in listOf(
+            "https://example.org/." to "well-known/config",
+            "https://example.org/." to "Документы/отчёт",
+            "https://example.org/file." to "json next",
+        )) {
+            val e = emulator(columns = prefix.length, rows = 3)
+            e.feed("\u001b[?1049h\u001b[1;1H$prefix\u001b[2;1H$suffix\u001b[3;1Hprompt")
+            val g = BufferGrid(e)
+            val address = prefix + suffix.substringBefore(' ')
+            assertEquals(address, linkAt(g, true, 0, 5))
+            assertEquals(address, linkAt(g, true, 1, 1))
+            assertEquals(listOf(address), linksOnScreen(g, true))
+        }
+    }
+
     @Test fun `indented parenthesized redraw joins only the corroborated continuation`() {
         val e = emulator(columns = 32, rows = 3)
         e.feed("\u001b[?1049h\u001b[1;1H  (https://art.example/abc123456\u001b[2;1H  suffix) next\u001b[3;1Hprompt")
