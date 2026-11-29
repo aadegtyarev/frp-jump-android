@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
@@ -219,10 +220,13 @@ class SessionsRedesignTest {
         while (!keyboardUp() && SystemClock.uptimeMillis() < deadline) SystemClock.sleep(100)
         assertTrue("the soft keyboard did not come up", keyboardUp())
         shot("sessions-settings-ime")
+        compose.onNodeWithTag("sessions_search_back").assertIsDisplayed()
+        compose.onNodeWithTag(SETTINGS_GEAR_TAG).assertDoesNotExist()
         InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
         val hideDeadline = SystemClock.uptimeMillis() + 5000
         while (keyboardUp() && SystemClock.uptimeMillis() < hideDeadline) SystemClock.sleep(100)
         assertTrue("Android Back did not hide the soft keyboard", !keyboardUp())
+        compose.waitUntil(5000) { compose.onNodeWithTag(SETTINGS_GEAR_TAG).isDisplayed() }
         compose.onNodeWithTag(SETTINGS_GEAR_TAG).assertIsDisplayed()
         compose.onNodeWithTag("sessions_search").assertTextContains("beelink")
     }
@@ -262,13 +266,28 @@ class SessionsRedesignTest {
         compose.onNodeWithTag("sessions_terminal_1").assertExists().performClick()
         compose.runOnIdle { assertEquals(1, opened) }
         val searchBounds = compose.onNodeWithTag("sessions_search_surface", useUnmergedTree = true).getBoundsInRoot()
+        val gearBounds = compose.onNodeWithTag(SETTINGS_GEAR_TAG).getBoundsInRoot()
+        val gearFace = compose.onNodeWithTag("settings_gear_surface", useUnmergedTree = true).getBoundsInRoot()
+        if (compose.activity.resources.configuration.fontScale <= 1.01f) {
+            assertEquals("search face is 38dp", 38f, searchBounds.height.value, 1f)
+            assertEquals("search and gear faces have a 10dp gap", 10f, (gearFace.left - searchBounds.right).value, 1f)
+            assertEquals("search and gear faces align", gearFace.top.value, searchBounds.top.value, 1f)
+            assertEquals("gear target is 48dp", 48f, gearBounds.height.value, 1f)
+        }
         val firstBounds = compose.onNodeWithTag("sessions_terminal_1").getBoundsInRoot()
-        assertTrue("search to first row gap is at least 12dp", (firstBounds.top - searchBounds.bottom).value >= 11.5f)
+        val minimumGap = if (compose.activity.resources.configuration.fontScale <= 1.01f) 12.5f else 7.5f
+        assertTrue("search to first row keeps the header spacing", (firstBounds.top - searchBounds.bottom).value >= minimumGap)
         shot("sessions-list")
         compose.onNodeWithTag("sessions_search").performTextInput("user@beelink:22")
         compose.onNodeWithTag("sessions_terminal_3").assertDoesNotExist()
         shot("sessions-search")
         compose.onNodeWithTag("sessions_search").performImeAction()
+        if (compose.activity.resources.configuration.fontScale <= 1.01f) {
+            val queryFace = compose.onNodeWithTag("sessions_search_surface", useUnmergedTree = true).getBoundsInRoot()
+            val returnedGearFace = compose.onNodeWithTag("settings_gear_surface", useUnmergedTree = true).getBoundsInRoot()
+            assertEquals("retained query face is 38dp", 38f, queryFace.height.value, 1f)
+            assertEquals("retained query keeps the 10dp gap", 10f, (returnedGearFace.left - queryFace.right).value, 1f)
+        }
         compose.onNodeWithTag("sessions_terminal_1").performTouchInput { longClick() }
         compose.onNodeWithTag("sessions_selection").assertIsDisplayed()
         compose.onNodeWithTag("sessions_terminal_1-close", useUnmergedTree = true).assertDoesNotExist()

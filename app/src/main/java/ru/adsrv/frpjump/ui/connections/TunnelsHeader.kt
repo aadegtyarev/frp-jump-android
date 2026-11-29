@@ -77,6 +77,9 @@ import ru.adsrv.frpjump.ui.LocalAppLocked
 import ru.adsrv.frpjump.ui.PowerGlyph
 import ru.adsrv.frpjump.ui.SearchGlyph
 import ru.adsrv.frpjump.ui.SettingsGear
+import ru.adsrv.frpjump.ui.HeaderControlHeight
+import ru.adsrv.frpjump.ui.HeaderTouchHeight
+import ru.adsrv.frpjump.ui.HeaderFaceInset
 
 const val TUNNELS_HEADING_TAG = "tunnels_heading"
 const val TUNNELS_SEARCH_TAG = "tunnels_search"
@@ -139,28 +142,27 @@ fun TunnelsHeader(
 private fun HeaderRows(search: @Composable () -> Unit, capsule: @Composable () -> Unit, deviceFilter: (@Composable () -> Unit)?, settings: @Composable () -> Unit) {
     Layout(content = { search(); capsule(); deviceFilter?.invoke(); settings() }, modifier = Modifier.fillMaxWidth()) { measurables, constraints ->
         val maxWidth = constraints.maxWidth
-        val gap = 8.dp.roundToPx()
         val capsuleItem = measurables[1].measure(Constraints(maxWidth = maxWidth))
         val filterItem = if (deviceFilter != null) measurables[2].measure(Constraints(maxWidth = maxWidth)) else null
         val gear = measurables.last().measure(Constraints(maxWidth = maxWidth))
-        val filterWidth = filterItem?.let { it.width + gap } ?: 0
+        val filterWidth = filterItem?.let { it.width } ?: 0
         val searchWants = (48.dp.toPx() * (16.sp.toPx() / 16.dp.toPx())).roundToInt()
-        val available = maxWidth - filterWidth - capsuleItem.width - gear.width - 2 * gap
+        val available = maxWidth - filterWidth - capsuleItem.width - gear.width
         if (available >= searchWants) {
             val searchItem = measurables[0].measure(Constraints.fixedWidth(available))
             val height = maxOf(searchItem.height, capsuleItem.height, filterItem?.height ?: 0, gear.height)
             layout(maxWidth, height) {
                 searchItem.placeRelative(0, (height - searchItem.height) / 2)
-                filterItem?.placeRelative(searchItem.width + gap, (height - filterItem.height) / 2)
-                capsuleItem.placeRelative(searchItem.width + gap + filterWidth, (height - capsuleItem.height) / 2)
+                filterItem?.placeRelative(searchItem.width, (height - filterItem.height) / 2)
+                capsuleItem.placeRelative(searchItem.width + filterWidth, (height - capsuleItem.height) / 2)
                 gear.placeRelative(maxWidth - gear.width, (height - gear.height) / 2)
             }
         } else {
-            val searchItem = measurables[0].measure(Constraints.fixedWidth((maxWidth - filterWidth - gear.width - gap).coerceAtLeast(0)))
+            val searchItem = measurables[0].measure(Constraints.fixedWidth((maxWidth - filterWidth - gear.width).coerceAtLeast(0)))
             val firstHeight = maxOf(searchItem.height, filterItem?.height ?: 0, gear.height)
             layout(maxWidth, firstHeight + capsuleItem.height) {
                 searchItem.placeRelative(0, (firstHeight - searchItem.height) / 2)
-                filterItem?.placeRelative(searchItem.width + gap, (firstHeight - filterItem.height) / 2)
+                filterItem?.placeRelative(searchItem.width, (firstHeight - filterItem.height) / 2)
                 gear.placeRelative(maxWidth - gear.width, (firstHeight - gear.height) / 2)
                 capsuleItem.placeRelative(0, firstHeight)
             }
@@ -175,7 +177,7 @@ private fun SearchPill(query: String, onClick: () -> Unit) {
     val label = stringResource(R.string.connections_search)
     BoxWithConstraints(
         Modifier
-            .heightIn(min = 48.dp)
+            .heightIn(min = HeaderTouchHeight)
             .testTag(TUNNELS_SEARCH_TAG)
             .clip(RoundedCornerShape(TunnelsControlRadius))
             .clickable(role = Role.Button, onClickLabel = label, onClick = onClick)
@@ -185,7 +187,8 @@ private fun SearchPill(query: String, onClick: () -> Unit) {
         val labelFits = with(LocalDensity.current) { maxWidth.toPx() >= 120.dp.toPx() * (16.sp.toPx() / 16.dp.toPx()) }
         Row(
             Modifier
-                .heightIn(min = 38.dp)
+                .padding(horizontal = HeaderFaceInset)
+                .heightIn(min = HeaderControlHeight)
                 .fillMaxWidth()
                 .testTag("tunnels_search_surface")
                 .background(colors.card, RoundedCornerShape(TunnelsControlRadius))
@@ -265,8 +268,8 @@ private fun SearchField(query: String, onQuery: (String) -> Unit, onClose: () ->
     }
 }
 
-private val CAPSULE_HEIGHT = 38.dp
-private val TOUCH_TARGET = 48.dp
+private val CAPSULE_HEIGHT = HeaderControlHeight
+private val TOUCH_TARGET = HeaderTouchHeight
 
 /**
  * The capsule "● N | ⏻": one rounded container, 38 dp tall (taller only when a large font needs it), with a thin outline and a thin divider
@@ -297,6 +300,7 @@ private fun OnCapsule(on: Boolean, count: Int, onFilter: (Boolean) -> Unit, busy
     val margin = (TOUCH_TARGET - CAPSULE_HEIGHT) / 2
     Row(
         Modifier
+            .padding(horizontal = HeaderFaceInset)
             .height(IntrinsicSize.Min)
             .testTag(TUNNELS_CAPSULE_TAG)
             .drawWithContent {

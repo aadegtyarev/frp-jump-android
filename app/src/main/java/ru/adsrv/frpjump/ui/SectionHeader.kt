@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
@@ -36,15 +37,20 @@ import ru.adsrv.frpjump.R
 /** The gear at the right end of a section's header: Settings open over the section. */
 @Composable
 fun SettingsGear(framed: Boolean = false, onClick: () -> Unit) {
-    IconButton(onClick = onClick, modifier = Modifier.size(if (framed) 48.dp else 44.dp).testTag(SETTINGS_GEAR_TAG)) {
+    IconButton(onClick = onClick, modifier = Modifier.size(if (framed) HeaderTouchHeight else 44.dp).testTag(SETTINGS_GEAR_TAG)) {
         val shape = RoundedCornerShape(HeaderControlRadius)
-        Box(if (framed) Modifier.size(38.dp).background(AppTheme.colors.card, shape).border(1.dp, AppTheme.colors.outline, shape) else Modifier, contentAlignment = Alignment.Center) {
+        Box(if (framed) Modifier.size(HeaderControlHeight).testTag("settings_gear_surface").background(AppTheme.colors.card, shape).border(1.dp, AppTheme.colors.outline, shape) else Modifier, contentAlignment = Alignment.Center) {
             Icon(Icons.Outlined.Settings, contentDescription = stringResource(R.string.tab_settings), tint = AppTheme.colors.ink, modifier = Modifier.size(22.dp))
         }
     }
 }
 
 val HeaderControlRadius = 10.dp
+internal val HeaderControlHeight = 38.dp
+internal val HeaderTouchHeight = 48.dp
+internal val HeaderFaceInset = 5.dp
+
+internal fun Modifier.mainTabHeaderFrame(): Modifier = padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp)
 
 const val SETTINGS_GEAR_TAG = "settings_gear"
 

@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -33,6 +35,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import ru.adsrv.frpjump.R
+import ru.adsrv.frpjump.ui.connections.TunnelsHeader
 import ru.adsrv.frpjump.ui.devices.DevicesHeader
 import ru.adsrv.frpjump.ui.devices.PROFILE_SWITCHER_TAG
 import ru.adsrv.frpjump.ui.devices.TUNNELS_CHIP_TAG
@@ -103,6 +106,54 @@ class SectionHeadersTest {
     @Test fun devicesRuAtNormalFont() = devicesChecks("ru", 1f, 126)
     @Test fun devicesEnAtDoubleFont() = devicesChecks("en", 2f, 66)
     @Test fun devicesRuAtDoubleFont() = devicesChecks("ru", 2f, 66)
+
+    private fun devicesAndTunnelsGearShareFrame(width: Int) {
+        val showTunnels = mutableStateOf(false)
+        host(width, "en", 1f) {
+            if (showTunnels.value) TunnelsHeader(
+                searching = false, query = "", onQuery = {}, onOpenSearch = {}, onCloseSearch = {},
+                focusOnOpen = false, onFocused = {}, scopeOn = false, filterOn = false, count = 0,
+                onFilter = {}, stopBusy = false, onStopAll = {}, onSettings = {},
+                deviceFilter = { Box(Modifier.size(48.dp)) },
+                modifier = Modifier.statusBarsPadding().mainTabHeaderFrame(),
+            ) else DevicesHeader(profile(1), {}, {}, onSearch = {})
+        }
+        val devicesGear = compose.onNodeWithTag(SETTINGS_GEAR_TAG).getBoundsInRoot()
+        val profileFace = compose.onNodeWithTag("profile_switcher_surface", useUnmergedTree = true).getBoundsInRoot()
+        val gearFace = compose.onNodeWithTag("settings_gear_surface", useUnmergedTree = true).getBoundsInRoot()
+        assertTrue("profile and gear faces are 38 dp", near(profileFace.height, 38.dp) && near(gearFace.height, 38.dp))
+        assertTrue("leading face inset", near(profileFace.left, 21.dp))
+        compose.runOnIdle { showTunnels.value = true }
+        val tunnelsGear = compose.onNodeWithTag(SETTINGS_GEAR_TAG).getBoundsInRoot()
+        assertTrue("gear bounds match at $width dp: $devicesGear and $tunnelsGear", devicesGear == tunnelsGear)
+        val searchFace = compose.onNodeWithTag("tunnels_search_surface", useUnmergedTree = true).getBoundsInRoot()
+        assertTrue("search face starts at the same inset", near(searchFace.left, profileFace.left))
+    }
+
+    @Test fun gearFrameAt320() = devicesAndTunnelsGearShareFrame(320)
+    @Test fun gearFrameAt390() = devicesAndTunnelsGearShareFrame(390)
+
+    @Test fun devicesQueryKeepsFaceGap() {
+        host(390, "en", 1f) {
+            DevicesHeader(profile(1), {}, {}, query = "server", onSearch = {})
+        }
+        val search = compose.onNodeWithTag("devices_search_surface", useUnmergedTree = true).getBoundsInRoot()
+        val filter = compose.onNodeWithTag("devices_online_filter").getBoundsInRoot()
+        assertTrue("query face keeps the trailing 5dp inset", near(filter.left - search.right, 5.dp))
+        assertTrue("query face is 38dp tall", near(search.height, 38.dp))
+    }
+
+    @Test fun devicesLongQueryKeepsProfileAndTargetsAt320DoubleFont() {
+        host(320, "en", 2f) {
+            DevicesHeader(profile(1), {}, {}, online = 123, query = "a very long retained search", onSearch = {})
+        }
+        val profileBounds = compose.onNodeWithTag(PROFILE_SWITCHER_TAG).getBoundsInRoot()
+        val searchBounds = compose.onNodeWithTag("devices_search_open").getBoundsInRoot()
+        val filterBounds = compose.onNodeWithTag("devices_online_filter").getBoundsInRoot()
+        assertTrue("profile keeps a 48dp target", profileBounds.width >= 48.dp)
+        assertTrue("search keeps a 48dp target", searchBounds.width >= 48.dp)
+        assertTrue("search and filter do not overlap", searchBounds.right <= filterBounds.left)
+    }
 
     @Test fun devicesWithNoTunnelsHaveNoChip() {
         host(360, "en", 1f, devices(0, search = false))

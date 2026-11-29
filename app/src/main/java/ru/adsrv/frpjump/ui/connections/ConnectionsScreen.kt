@@ -53,6 +53,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import ru.adsrv.frpjump.ui.mainTabHeaderFrame
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -288,7 +289,7 @@ internal fun ConnectionsContent(
                     if (scopedFilter) IconButton(onClick = { scope = arrayListOf(); selected = emptySet() }, modifier = Modifier.size(48.dp).testTag("tunnels_devices_reset").semantics { contentDescription = context.getString(R.string.tunnels_filter_reset) }) { Text("×", color = colors.muted) }
                 }
             },
-            modifier = Modifier.statusBarsPadding().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
+            modifier = Modifier.statusBarsPadding().then(Modifier.mainTabHeaderFrame()),
         )
         if (selected.isNotEmpty()) Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 16.dp, end = 16.dp, top = 8.dp).testTag("tunnels_selection"), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { selected = emptySet() }) { Text("×", modifier = Modifier.semantics { contentDescription = context.getString(R.string.close) }) }
