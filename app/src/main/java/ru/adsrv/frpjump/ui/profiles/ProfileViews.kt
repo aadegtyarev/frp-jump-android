@@ -1,13 +1,14 @@
 package ru.adsrv.frpjump.ui.profiles
 
 import androidx.annotation.StringRes
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
@@ -18,7 +19,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -43,6 +44,9 @@ import androidx.compose.ui.unit.sp
 import ru.adsrv.frpjump.R
 import ru.adsrv.frpjump.profiles.PROFILE_COLORS
 import ru.adsrv.frpjump.ui.AppTheme
+import ru.adsrv.frpjump.ui.HeaderControlHeight
+import ru.adsrv.frpjump.ui.HeaderTouchHeight
+import ru.adsrv.frpjump.ui.HeaderFaceInset
 
 /** A profile's letter on a tile of its colour. */
 @Composable
@@ -63,17 +67,14 @@ fun ProfileTile(letter: String, color: String, size: Dp = 40.dp) {
 fun ProfileSwitcher(item: ProfileItem?, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val colors = AppTheme.colors
     val label = stringResource(R.string.switch_profile)
-    Surface(
-        onClick = onClick,
-        shape = androidx.compose.foundation.shape.RoundedCornerShape(ru.adsrv.frpjump.ui.HeaderControlRadius),
-        color = colors.card,
-        border = BorderStroke(1.dp, colors.outline),
-        modifier = modifier
-            .heightIn(min = 44.dp)
-            .semantics { contentDescription = label },
-    ) {
+    Box(modifier.heightIn(min = HeaderTouchHeight).clickable(role = Role.Button, onClick = onClick)
+        .semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
         Row(
-            Modifier.padding(start = 12.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
+            Modifier.fillMaxWidth().padding(horizontal = HeaderFaceInset)
+                .heightIn(min = HeaderControlHeight).testTag("profile_switcher_surface")
+                .background(colors.card, RoundedCornerShape(ru.adsrv.frpjump.ui.HeaderControlRadius))
+                .border(1.dp, colors.outline, RoundedCornerShape(ru.adsrv.frpjump.ui.HeaderControlRadius))
+                .padding(start = 12.dp, end = 10.dp, top = 5.dp, bottom = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {

@@ -8,7 +8,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.platform.testTag
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.platform.LocalDensity
 import ru.adsrv.frpjump.ui.SettingsGear
+import ru.adsrv.frpjump.ui.mainTabHeaderFrame
+import ru.adsrv.frpjump.ui.HeaderFaceInset
+import ru.adsrv.frpjump.ui.HeaderControlHeight
+import ru.adsrv.frpjump.ui.HeaderTouchHeight
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -251,23 +257,28 @@ internal fun DevicesHeader(
     val colors = AppTheme.colors
     val searchLabel = stringResource(R.string.devices_search)
     val onlineLabel = stringResource(R.string.devices_online_filter, online)
-    Row(Modifier.statusBarsPadding().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.weight(1f).testTag(PROFILE_SWITCHER_TAG)) { ProfileSwitcher(current, onProfiles, Modifier.fillMaxWidth()) }
-        onSearch?.let { search ->
-            Box(Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp, max = 120.dp).clickable(role = Role.Button, onClick = search).testTag("devices_search_open").semantics { contentDescription = if (query.isBlank()) searchLabel else "$searchLabel: $query" }, contentAlignment = Alignment.Center) {
-                Row(Modifier.heightIn(min = 38.dp).background(colors.card, RoundedCornerShape(ru.adsrv.frpjump.ui.HeaderControlRadius)).border(1.dp, colors.outline, RoundedCornerShape(ru.adsrv.frpjump.ui.HeaderControlRadius)).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-                    Icon(SearchGlyph, contentDescription = null, tint = colors.ink, modifier = Modifier.size(22.dp))
-                    if (query.isNotBlank()) Text(query, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp, modifier = Modifier.padding(start = 4.dp))
+    BoxWithConstraints(Modifier.statusBarsPadding().mainTabHeaderFrame()) {
+        val fontScale = LocalDensity.current.fontScale
+        val onlineBudget = maxOf(96f, 50f + online.toString().length * 18f * fontScale).dp
+        val searchMax = (maxWidth - HeaderTouchHeight * 2 - onlineBudget).coerceIn(HeaderTouchHeight, 120.dp)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f).testTag(PROFILE_SWITCHER_TAG)) { ProfileSwitcher(current, onProfiles, Modifier.fillMaxWidth()) }
+            onSearch?.let { search ->
+                Box(Modifier.heightIn(min = HeaderTouchHeight).widthIn(min = HeaderTouchHeight, max = searchMax).clickable(role = Role.Button, onClick = search).testTag("devices_search_open").semantics { contentDescription = if (query.isBlank()) searchLabel else "$searchLabel: $query" }, contentAlignment = Alignment.Center) {
+                    Row(Modifier.padding(horizontal = HeaderFaceInset).heightIn(min = HeaderControlHeight).testTag("devices_search_surface").background(colors.card, RoundedCornerShape(ru.adsrv.frpjump.ui.HeaderControlRadius)).border(1.dp, colors.outline, RoundedCornerShape(ru.adsrv.frpjump.ui.HeaderControlRadius)).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+                        Icon(SearchGlyph, contentDescription = null, tint = colors.ink, modifier = Modifier.size(22.dp))
+                        if (query.isNotBlank() && searchMax > HeaderTouchHeight) Text(query, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp, modifier = Modifier.padding(start = 4.dp))
+                    }
                 }
             }
-        }
-        Box(Modifier.heightIn(min = 48.dp).toggleable(value = onlyOnline, role = Role.Switch, onValueChange = onOnline).testTag("devices_online_filter").semantics { contentDescription = onlineLabel }, contentAlignment = Alignment.Center) {
-            Row(Modifier.heightIn(min = 38.dp).background(if (onlyOnline) colors.accentContainer else colors.card, RoundedCornerShape(ru.adsrv.frpjump.ui.HeaderControlRadius)).border(1.dp, colors.outline, RoundedCornerShape(ru.adsrv.frpjump.ui.HeaderControlRadius)).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("●", color = colors.online, fontSize = 12.sp)
-                Text(" $online", color = if (onlyOnline) colors.onAccentContainer else colors.ink, fontSize = 14.sp)
+            Box(Modifier.heightIn(min = HeaderTouchHeight).toggleable(value = onlyOnline, role = Role.Switch, onValueChange = onOnline).testTag("devices_online_filter").semantics { contentDescription = onlineLabel }, contentAlignment = Alignment.Center) {
+                Row(Modifier.padding(horizontal = HeaderFaceInset).heightIn(min = HeaderControlHeight).background(if (onlyOnline) colors.accentContainer else colors.card, RoundedCornerShape(ru.adsrv.frpjump.ui.HeaderControlRadius)).border(1.dp, colors.outline, RoundedCornerShape(ru.adsrv.frpjump.ui.HeaderControlRadius)).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("●", color = colors.online, fontSize = 12.sp)
+                    Text(" $online", color = if (onlyOnline) colors.onAccentContainer else colors.ink, fontSize = 14.sp)
+                }
             }
+            SettingsGear(framed = true, onClick = onSettings)
         }
-        SettingsGear(framed = true, onClick = onSettings)
     }
 }
 

@@ -27,6 +27,10 @@ import androidx.compose.ui.text.input.ImeAction
 import ru.adsrv.frpjump.devices.searchMatches
 import ru.adsrv.frpjump.sessions.SessionRef
 import ru.adsrv.frpjump.ui.SearchGlyph
+import ru.adsrv.frpjump.ui.mainTabHeaderFrame
+import ru.adsrv.frpjump.ui.HeaderControlHeight
+import ru.adsrv.frpjump.ui.HeaderTouchHeight
+import ru.adsrv.frpjump.ui.HeaderFaceInset
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -181,25 +185,28 @@ fun SessionsScreen(
             val requester = remember { FocusRequester() }
             val searchLabel = stringResource(R.string.sessions_search)
             BackHandler(enabled = searchFocused) { closeSearch() }
-            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().mainTabHeaderFrame(), verticalAlignment = Alignment.CenterVertically) {
                 if (searchFocused) IconButton(onClick = closeSearch, modifier = Modifier.size(48.dp).testTag("sessions_search_back")) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.search_close), tint = colors.ink)
                 }
-                Row(Modifier.weight(1f).testTag("sessions_search_surface").heightIn(min = 48.dp)
-                    .background(colors.card, RoundedCornerShape(ru.adsrv.frpjump.ui.HeaderControlRadius))
-                    .border(BorderStroke(1.dp, colors.outline), RoundedCornerShape(ru.adsrv.frpjump.ui.HeaderControlRadius)).clickable { requester.requestFocus(); keyboard?.show() }.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(SearchGlyph, contentDescription = null, tint = colors.muted, modifier = Modifier.size(20.dp).testTag("sessions_search_icon"))
-                    BasicTextField(value = query, onValueChange = { query = it }, singleLine = true,
-                        textStyle = TextStyle(fontSize = 16.sp, color = colors.ink), cursorBrush = SolidColor(colors.accent),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { closeSearch() }),
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).padding(start = 8.dp).onFocusChanged { searchFocused = it.isFocused }.focusRequester(requester).testTag("sessions_search").semantics { contentDescription = searchLabel },
-                        decorationBox = { field ->
-                            Box(contentAlignment = Alignment.CenterStart) {
-                                if (query.isEmpty()) Text(stringResource(R.string.sessions_search), color = colors.muted, fontSize = 16.sp, modifier = Modifier.testTag("sessions_search_hint"))
-                                Box(Modifier.testTag("sessions_search_value")) { field() }
-                            }
-                        })
-                    if (query.isNotEmpty()) IconButton(onClick = { query = "" }, modifier = Modifier.size(48.dp)) { Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.connections_clear_query), tint = colors.muted) }
+                Box(Modifier.weight(1f).heightIn(min = HeaderTouchHeight).clickable { requester.requestFocus(); keyboard?.show() }, contentAlignment = Alignment.Center) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = HeaderFaceInset).testTag("sessions_search_surface").heightIn(min = HeaderControlHeight)
+                        .background(colors.card, RoundedCornerShape(ru.adsrv.frpjump.ui.HeaderControlRadius))
+                        .border(BorderStroke(1.dp, colors.outline), RoundedCornerShape(ru.adsrv.frpjump.ui.HeaderControlRadius))
+                        .padding(start = 12.dp, end = if (query.isNotEmpty()) 48.dp else 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(SearchGlyph, contentDescription = null, tint = colors.muted, modifier = Modifier.size(20.dp).testTag("sessions_search_icon"))
+                        BasicTextField(value = query, onValueChange = { query = it }, singleLine = true,
+                            textStyle = TextStyle(fontSize = 16.sp, color = colors.ink), cursorBrush = SolidColor(colors.accent),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { closeSearch() }),
+                            modifier = Modifier.weight(1f).heightIn(min = HeaderControlHeight).padding(start = 8.dp).onFocusChanged { searchFocused = it.isFocused }.focusRequester(requester).testTag("sessions_search").semantics { contentDescription = searchLabel },
+                            decorationBox = { field ->
+                                Box(contentAlignment = Alignment.CenterStart) {
+                                    if (query.isEmpty()) Text(stringResource(R.string.sessions_search), color = colors.muted, fontSize = 16.sp, modifier = Modifier.testTag("sessions_search_hint"))
+                                    Box(Modifier.testTag("sessions_search_value")) { field() }
+                                }
+                            })
+                    }
+                    if (query.isNotEmpty()) IconButton(onClick = { query = "" }, modifier = Modifier.align(Alignment.CenterEnd).size(48.dp)) { Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.connections_clear_query), tint = colors.muted) }
                 }
                 if (!searchFocused && onSettings != null) ru.adsrv.frpjump.ui.SettingsGear(framed = true, onClick = onSettings)
             }
