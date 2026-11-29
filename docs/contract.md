@@ -137,6 +137,7 @@ For a public WB Cloud account, select WB Cloud when adding a profile. Sign in
 with email and password, then enter a second factor when requested. Password
 and code stay in transient form state. Access and refresh tokens use the
 existing Android Keystore-backed secret box with the profile's own key.
+Protected WB Cloud requests send the access JWT as `Authorization: Bearer`.
 Token renewal is serialized per profile and saves the new token pair before
 it is used. Reauthentication preserves the saved account identity. Cancel before
 local activation or a failed activation leaves the current profile selected.

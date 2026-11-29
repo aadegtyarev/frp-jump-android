@@ -51,12 +51,14 @@ class WbCloudTest {
             requests += request
             request.body?.let { body -> bodies += okio.Buffer().also { body.writeTo(it) }.readUtf8() }
             if (request.url.encodedPath.endsWith("/token/")) 200 to """{"access":"a","refresh":"r"}"""
-            else 200 to """{"id":"user-id","email":"person@example.invalid"}"""
+            else if (request.url.encodedPath == "/api/v1/users/me/" && request.header("Authorization") == "Bearer a")
+                200 to """{"id":"user-id","email":"person@example.invalid"}"""
+            else 401 to "{}"
         }
         val (identity, _) = api.verifySignIn(" Person@Example.Invalid ", "password", null)
         assertEquals("user-id", identity.userId)
         assertEquals("""{"email":"person@example.invalid","password":"password","totpCode":"","recoveryCode":""}""", bodies.single())
-        assertEquals("Token a", requests.last().header("Authorization"))
+        assertEquals("Bearer a", requests.last().header("Authorization"))
     }
 
     @Test fun signInFailuresIdentifyTheirStageWithoutResponseDetails() = runBlocking {
@@ -105,8 +107,9 @@ class WbCloudTest {
             calls += request.url.encodedPath
             when {
                 request.url.encodedPath.endsWith("/refresh/") -> 200 to """{"access":"new-access","refresh":"new-refresh"}"""
-                request.header("Authorization") == "Token old-access" -> 401 to "{}"
-                else -> 200 to "[]"
+                request.header("Authorization") == "Bearer old-access" -> 401 to "{}"
+                request.header("Authorization") == "Bearer new-access" -> 200 to "[]"
+                else -> 403 to "{}"
             }
         }
         val session = WbSession(storage, Box(), api)
@@ -115,6 +118,19 @@ class WbCloudTest {
         assertEquals(listOf("/api/v1/organizations/", "/api/v1/auth/token/refresh/", "/api/v1/organizations/"), calls)
         assertFalse(storage.text!!.contains("new-access"))
         assertEquals("new-access", WbSession(storage, Box(), api).request { it })
+    }
+
+    @Test fun controllersUseBearerWithQueryParameters() = runBlocking {
+        val api = makeApi { request ->
+            if (request.url.encodedPath == "/api/v1/controllers/" &&
+                request.header("Authorization") == "Bearer synthetic-access" &&
+                request.url.queryParameter("organization_id") == "org" &&
+                request.url.queryParameter("page") == "2" &&
+                request.url.queryParameter("search") == "serial")
+                200 to """{"count":0,"results":[]}"""
+            else 403 to "{}"
+        }
+        assertEquals(0, api.controllers("synthetic-access", "org", 2, "serial").count)
     }
 
     @Test fun selectedPagesAlsoAppearInSharedPartialInventory() = runBlocking {
