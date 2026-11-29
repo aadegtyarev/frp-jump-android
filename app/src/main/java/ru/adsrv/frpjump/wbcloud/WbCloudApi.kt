@@ -90,13 +90,14 @@ class WbCloudApi internal constructor(
         val url = endpoint("controllers").newBuilder().addQueryParameter("organization_id", organizationId)
             .addQueryParameter("page", page.toString()).addQueryParameter("page_size", "100")
             .apply { if (search.isNotBlank()) addQueryParameter("search", search) }.build()
-        return WireJson.decodeFromString(call(Request.Builder().url(url).header("Authorization", "Token $access").get().build()))
+        return WireJson.decodeFromString(call(authorized(access, url).get().build()))
     }
 
     private fun endpoint(vararg path: String): HttpUrl = origin.newBuilder().addPathSegments("api/v1")
         .apply { path.forEach { addPathSegment(it) }; addPathSegment("") }.build()
     private fun request(vararg path: String) = Request.Builder().url(endpoint(*path))
-    private fun authorized(access: String, vararg path: String) = request(*path).header("Authorization", "Token $access")
+    private fun authorized(access: String, vararg path: String) = authorized(access, endpoint(*path))
+    private fun authorized(access: String, url: HttpUrl) = Request.Builder().url(url).header("Authorization", "Bearer $access")
 
     private suspend fun call(request: Request, login: Boolean = false): String {
         admitSideEffect(request.url.pathSegments.lastOrNull { it.isNotEmpty() }.orEmpty())
