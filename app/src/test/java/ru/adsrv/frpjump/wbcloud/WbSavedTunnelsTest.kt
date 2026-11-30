@@ -26,6 +26,26 @@ class WbSavedTunnelsTest {
         assertEquals(listOf(item), store.items.value)
     }
 
+    @Test fun favoriteSurvivesResaveButNotReplacementAndOldDeleteCannotRemoveReplacement() {
+        val file = Memory()
+        val store = WbSavedTunnels(file)
+        val old = WbSavedTunnel("org", "controller", "WB-1", "Boiler", WbSavedKind.WEB_SERVICE, "old", 8080, "Panel")
+        store.save(old)
+        assertFalse(WbSavedTunnels(file).items.value.single().favorite)
+        store.setFavorite(old, true)
+        store.save(old.copy(title = "New label"))
+        assertTrue(WbSavedTunnels(file).items.value.single().favorite)
+        val replacement = old.copy(serviceId = "new")
+        store.save(replacement.copy(favorite = true))
+        assertFalse(store.items.value.single().favorite)
+        store.removeExact(old)
+        store.setFavorite(old, true)
+        assertEquals(replacement, store.items.value.single())
+        file.fail = true
+        try { store.setFavorite(replacement, true); fail() } catch (_: IllegalStateException) { }
+        assertFalse(store.items.value.single().favorite)
+    }
+
     @Test fun invalidOrReservedIdentityNeverWrites() {
         val file = Memory()
         val store = WbSavedTunnels(file)

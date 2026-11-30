@@ -503,14 +503,18 @@ fun rememberRowActions(
         favorite = { row -> actions.setFavorite(row, !row.connection.favorite) },
         ask = onAskAssistant?.let { openChat ->
             { row ->
-                val c = row.connection
                 val profileName = profileLabel(row.profile, (context.applicationContext as FrpJumpApp).profiles.state.value.index.profiles.associate { it.id to it.name })
-                openChat(ru.adsrv.frpjump.assistant.chat.ChatAttachment("tunnel", "${connectionLabel(context, c)} · ${c.device} · $profileName".take(256),
-                    profileId = row.profile, device = c.device, port = c.port, connectionId = if (row.saved) c.id else "",
-                    reference = if (row.saved) "[tunnel:${java.util.UUID.randomUUID()}]" else "", tunnelKind = c.kind.name, https = c.https))
+                if (actions.ownsSaved(row)) openChat(connectionContext(context, row, profileName))
             }
         },
     )
+}
+
+internal fun connectionContext(context: android.content.Context, row: ConnectionRow, profileName: String): ru.adsrv.frpjump.assistant.chat.ChatAttachment {
+    val c = row.connection
+    return ru.adsrv.frpjump.assistant.chat.ChatAttachment("tunnel", "${connectionLabel(context, c)} · ${c.device} · $profileName".take(256),
+        profileId = row.profile, device = c.device, port = c.port, connectionId = if (row.saved) c.id else "",
+        reference = if (row.saved) "[tunnel:${java.util.UUID.randomUUID()}]" else "", tunnelKind = c.kind.name, https = c.https)
 }
 
 /** [ConnectionActions.localPortContext] kept up to date while the sheet is open. */
@@ -535,20 +539,8 @@ fun ConnectionMenu(expanded: Boolean, row: ConnectionRow, actions: RowActions, o
             })
         }
         if (row.saved) {
-            actions.ask?.let { ask ->
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.terminal_ask_assistant)) },
-                    leadingIcon = { Icon(AssistantGlyph, contentDescription = null, modifier = Modifier.size(20.dp)) },
-                    onClick = { onDismiss(); ask(row) },
-                    modifier = Modifier.testTag("menu_ask_assistant"),
-                )
-            }
-            DropdownMenuItem(
-                text = { Text(stringResource(if (row.connection.favorite) R.string.favorite_remove else R.string.favorite_add)) },
-                leadingIcon = { Text(if (row.connection.favorite) "\u2606" else "\u2605", fontSize = 18.sp) },
-                onClick = { onDismiss(); actions.favorite(row) },
-                modifier = Modifier.testTag("menu_favorite"),
-            )
+            FavoriteAskMenuItems(row.connection.favorite, onAsk = actions.ask?.let { ask -> { onDismiss(); ask(row) } },
+                onFavorite = { onDismiss(); actions.favorite(row) })
         }
         if (row.tunnel != null) {
             // TCP's main action is Copy already.
@@ -567,6 +559,17 @@ fun ConnectionMenu(expanded: Boolean, row: ConnectionRow, actions: RowActions, o
             item(R.string.delete, actions.delete)
         }
     }
+}
+
+@Composable
+internal fun FavoriteAskMenuItems(favorite: Boolean, onAsk: (() -> Unit)?, onFavorite: () -> Unit) {
+    onAsk?.let { ask -> DropdownMenuItem(
+        text = { Text(stringResource(R.string.terminal_ask_assistant)) },
+        leadingIcon = { Icon(AssistantGlyph, contentDescription = null, modifier = Modifier.size(20.dp)) },
+        onClick = ask, modifier = Modifier.testTag("menu_ask_assistant")) }
+    DropdownMenuItem(text = { Text(stringResource(if (favorite) R.string.favorite_remove else R.string.favorite_add)) },
+        leadingIcon = { Text(if (favorite) "☆" else "★", fontSize = 18.sp) },
+        onClick = onFavorite, modifier = Modifier.testTag("menu_favorite"))
 }
 
 /** The existing tabs for one tunnel; selecting or creating still goes through the owning action. */

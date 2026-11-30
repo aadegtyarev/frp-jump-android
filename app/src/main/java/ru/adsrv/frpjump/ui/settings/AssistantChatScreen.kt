@@ -85,7 +85,7 @@ fun AssistantChatScreen(
 private fun attachmentLabel(item: ChatAttachment): String {
     val kind = stringResource(when (item.kind) {
         "device", "wb_device" -> R.string.chat_context_device
-        "tunnel" -> R.string.chat_context_tunnel
+        "tunnel", "wb_tunnel" -> R.string.chat_context_tunnel
         "terminal_selection" -> R.string.chat_selected_text
         else -> R.string.chat_context_session
     })

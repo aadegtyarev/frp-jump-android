@@ -315,6 +315,11 @@ class ConnectionActions(private val app: FrpJumpApp, private val scope: Coroutin
         }
     }
 
+    /** A local attachment may name only the same saved connection outside its pending deletion. */
+    internal fun ownsSaved(row: ConnectionRow): Boolean = row.saved &&
+        PendingUndo.connectionKey(row.profile, row.connection.id) !in app.pendingUndo.hidden.value &&
+        runtime(row.profile)?.connections?.connections?.value?.any { it.id == row.connection.id && it.withoutFavorite == row.connection.withoutFavorite } == true
+
     /**
      * Deletes [row]'s connection, with Undo: it leaves the screens at once
      * and is removed when the notice goes ([ru.adsrv.frpjump.undo.PendingUndo]).

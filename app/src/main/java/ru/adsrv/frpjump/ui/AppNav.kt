@@ -401,18 +401,26 @@ fun AppNav() {
                 val runtime = app.profiles.runtime(profile) ?: return
                 val store = runtime.wbSavedTunnels ?: return
                 val key = ru.adsrv.frpjump.ui.connections.wbSavedUndoKey(profile, item)
-                if (!routeActive.get() || item !in store.items.value || key in app.pendingUndo.hidden.value) return
+                if (!routeActive.get() || store.items.value.none { it.identityKey == item.identityKey } || key in app.pendingUndo.hidden.value) return
                 app.pendingUndo.enqueue(key, commit = {
                     try {
                         withContext(Dispatchers.IO) {
                             app.profiles.withCurrentRuntime(profile, runtime) {
-                                if (item in store.items.value) store.remove(item.key)
+                                store.removeExact(item)
                             }
                         }
                     } catch (e: CancellationException) { throw e }
                     catch (e: Exception) { app.notices.show(Texts.get(R.string.delete_failed, e.userMessage()), NoticeKind.WARN, long = true) }
                 })
             }
+            fun ownsWb(row: ru.adsrv.frpjump.ui.connections.WbSavedRow): Boolean {
+                val runtime = profileState.runtimes[row.profile] ?: return false
+                val store = runtime.wbSavedTunnels ?: return false
+                return routeActive.get() && app.profiles.runtime(row.profile) === runtime &&
+                    store.items.value.any { it.identityKey == row.item.identityKey } &&
+                    ru.adsrv.frpjump.ui.connections.wbSavedUndoKey(row.profile, row.item) !in app.pendingUndo.hidden.value
+            }
+            val connectionsVm = viewModel { ConnectionsViewModel(app) }
             var wbAdding by remember { mutableStateOf<Pair<ru.adsrv.frpjump.ui.connections.WbSavedRow, Boolean>?>(null) }
             var wbPicker by remember { mutableStateOf<Triple<ru.adsrv.frpjump.wbcloud.WbTerminalTarget, () -> Boolean, () -> Boolean>?>(null) }
             val wbTabs by app.ssh.ownerTabs.collectAsStateWithLifecycle()
@@ -428,13 +436,11 @@ fun AppNav() {
                 wbTerminalTarget = target; wbOpeningFiles = false; wbReplaceId = null; wbFromTerminal = false; wbForceDialog = false; nav.navigate(Routes.WB_TERMINAL)
             }
             TabFrame(Tab.CONNECTIONS, nav) {
-                val savedCard: @Composable (ru.adsrv.frpjump.ui.connections.WbSavedRow) -> Unit = { row ->
+                val savedCard: ru.adsrv.frpjump.ui.connections.WbCardRenderer = { row, cardUi ->
                         val runtime = profileState.runtimes[row.profile]
                         val catalog = runtime?.cloud
                         val store = runtime?.wbSavedTunnels
-                        fun localOwner() = routeActive.get() && runtime != null && store != null &&
-                            app.profiles.runtime(row.profile) === runtime && store.items.value.contains(row.item) &&
-                            ru.adsrv.frpjump.ui.connections.wbSavedUndoKey(row.profile, row.item) !in app.pendingUndo.hidden.value
+                        fun localOwner() = ownsWb(row)
                         fun owner() = localOwner() && catalog != null && !catalog.view.value.reauthentication
                         val target = ru.adsrv.frpjump.wbcloud.WbTerminalTarget(row.profile, row.item.organization, row.item.controller, row.item.serial, row.item.deviceTitle)
                         fun liveOwner() = owner() && catalog?.hasTerminalAccess(target) == true
@@ -452,11 +458,31 @@ fun AppNav() {
                             onFiles = { target -> if (owner() && nav.currentDestination?.route == Routes.CONNECTIONS) {
                                 wbTerminalTarget = target; wbOpeningFiles = true; wbFilesUser = null; wbReplaceId = null; wbFromTerminal = false; wbForceDialog = false; nav.navigate(Routes.WB_TERMINAL)
                             } },
-                            localOwner = ::localOwner, liveTerminal = { wbChoices(target).isNotEmpty() },
+                            localOwner = ::localOwner, liveTerminal = { wbChoices(target).isNotEmpty() }, ui = cardUi,
+                            terminal = wbChoices(target).filter { it.allowsOwnerContext() }.let { choices ->
+                                choices.firstOrNull { it.state.value == SshState.Open } ?: choices.firstOrNull { it.state.value == SshState.Connecting }
+                            },
+                            onFavorite = {
+                                if (localOwner() && runtime != null && store != null) app.appScope.launch {
+                                    try {
+                                        withContext(Dispatchers.IO) {
+                                            app.profiles.withCurrentRuntime(row.profile, runtime) {
+                                                if (ru.adsrv.frpjump.ui.connections.wbSavedUndoKey(row.profile, row.item) !in app.pendingUndo.hidden.value) store.toggleFavorite(row.item)
+                                            }
+                                        }
+                                    } catch (e: CancellationException) { throw e }
+                                    catch (e: Exception) { app.notices.show(Texts.get(R.string.settings_save_failed, e.userMessage()), NoticeKind.WARN) }
+                                }
+                            },
+                            onAsk = if (assistantEnabledNow(app)) ({
+                                if (localOwner()) nav.askAttachment(app, ru.adsrv.frpjump.ui.connections.wbTunnelContext(row,
+                                    ru.adsrv.frpjump.ui.connections.profileLabel(row.profile, profileState.index.profiles.associate { it.id to it.name }),
+                                    app))
+                            }) else null,
                             onRemove = { item -> removeSaved(row.profile, item) })
                 }
                 ConnectionsScreen(
-                    vm = viewModel { ConnectionsViewModel(app) },
+                    vm = connectionsVm,
                     scopeRequest = scopeRequest,
                     onScopeConsumed = { entry.savedStateHandle[TUNNEL_SCOPE] = null },
                     onSettings = { nav.openSettings() },
@@ -465,9 +491,20 @@ fun AppNav() {
                     onOpenFiles = { nav.navigate(Routes.files(it)) },
                     onOpenMqtt = { nav.navigate(Routes.mqtt(it)) },
                     onAskAssistant = if (assistantEnabledNow(app)) ({ item -> nav.askAttachment(app, item) }) else null,
+                    onAskSelected = if (assistantEnabledNow(app)) ({ frp, wb ->
+                        val validFrp = frp.all(connectionsVm.actions::ownsSaved)
+                        val validWb = wb.all(::ownsWb)
+                        if (!routeActive.get() || !validFrp || !validWb) false else {
+                            val names = profileState.index.profiles.associate { it.id to it.name }
+                            val contexts = frp.map { ru.adsrv.frpjump.ui.connections.connectionContext(app, it, ru.adsrv.frpjump.ui.connections.profileLabel(it.profile, names)) } +
+                                wb.map { row -> ru.adsrv.frpjump.ui.connections.wbTunnelContext(row, ru.adsrv.frpjump.ui.connections.profileLabel(row.profile, names),
+                                    app) }
+                            nav.askAttachments(app, contexts)
+                        }
+                    }) else null,
                     savedCloudContent = savedCard,
                     onCloudAdd = { row -> wbAdding = row to true },
-                    cloudContent = { selectedCloud, query ->
+                    cloudContent = { selectedCloud, query, selecting, renderWb ->
                         val runtime = profileState.runtimes[selectedCloud.profile]
                         val catalog = runtime?.cloud
                         val fallback = remember { kotlinx.coroutines.flow.MutableStateFlow(emptyList<ru.adsrv.frpjump.wbcloud.WbSavedTunnel>()) }
@@ -484,7 +521,11 @@ fun AppNav() {
                                     organizationTitle = catalog?.view?.value?.selected?.name?.take(128).orEmpty())
                                 wbAdding = ru.adsrv.frpjump.ui.connections.WbSavedRow(selected.profile, item) to false
                             },
-                            savedContent = savedCard)
+                            savedContent = { row ->
+                                val names = profileState.index.profiles.associate { it.id to it.name }
+                                val context = if (names.size > 1) "${row.item.deviceTitle} · ${ru.adsrv.frpjump.ui.connections.profileLabel(row.profile, names)}" else row.item.deviceTitle
+                                renderWb(row, context.takeIf { row.item.favorite })
+                            }, showAdd = !selecting)
                     },
                 )
                 wbPicker?.let { (target, owner, freshAllowed) ->
@@ -509,7 +550,7 @@ fun AppNav() {
                     if (runtime != null && catalog != null && store != null) {
                         fun owner(): Boolean {
                             if (!routeActive.get() || app.profiles.runtime(anchor.profile) !== runtime || !store.available || catalog.view.value.reauthentication) return false
-                            if (savedOrigin) return store.items.value.any { it.key == anchor.item.key && ru.adsrv.frpjump.ui.connections.wbSavedUndoKey(anchor.profile, it) !in app.pendingUndo.hidden.value }
+                            if (savedOrigin) return store.items.value.any { it.identityKey == anchor.item.identityKey && ru.adsrv.frpjump.ui.connections.wbSavedUndoKey(anchor.profile, it) !in app.pendingUndo.hidden.value }
                             val target = ru.adsrv.frpjump.ui.connections.WbDeviceScope(anchor.profile, anchor.item.organization, anchor.item.controller, anchor.item.serial)
                             return ru.adsrv.frpjump.ui.connections.wbScopedRow(target, catalog.view.value)?.let { !it.stale && !it.disabled } == true
                         }
@@ -730,7 +771,7 @@ fun AppNav() {
                                     kotlinx.coroutines.currentCoroutineContext().ensureActive()
                                     check(autoEligible() && active && nav.currentBackStackEntry === entry)
                                     tab = app.ssh.openWb(target, user, access = catalog.terminalAccess(target), ownerAccess = ::eligible,
-                                        first = opened, opener = { throw IOException("WB terminal unavailable") })
+                                        authMethod = SshAuthMethod.PASSWORD, first = opened, opener = { throw IOException("WB terminal unavailable") })
                                     opened = null
                                     check(eligible() && tab.state.value !is SshState.Ended && nav.currentBackStackEntry === entry)
                                     nav.navigate(Routes.terminal(tab.id)) { popUpTo(Routes.WB_TERMINAL) { inclusive = true } }
@@ -832,7 +873,7 @@ fun AppNav() {
                                             })
                                             nav.navigate(Routes.files(id)) { popUpTo(Routes.WB_TERMINAL) { inclusive = true } }
                                         } else {
-                                            val tab = app.ssh.openWb(target, user, replaceId = replaceId, access = access, ownerAccess = ::eligible, opener = {
+                                            val tab = app.ssh.openWb(target, user, replaceId = replaceId, access = access, ownerAccess = ::eligible, authMethod = if (auth is WbTerminalAuth.Password) SshAuthMethod.PASSWORD else SshAuthMethod.KEY, opener = {
                                                 terminalChannel(user, auth, ::eligible)
                                             }, onFailure = { _, failure ->
                                                 if (failure is WbTerminalSignInFailure && typed == "") wbRefused += target.copy(title = "") to user
@@ -887,7 +928,7 @@ fun AppNav() {
                     if (retryJob?.isActive == true) return@retry
                     fun owner(): Boolean = active.get() && wbWebTarget === target &&
                         app.profiles.runtime(target.profile) === runtime && !catalog.view.value.reauthentication &&
-                        item in store.items.value && ru.adsrv.frpjump.ui.connections.wbSavedUndoKey(target.profile, item) !in app.pendingUndo.hidden.value
+                        store.items.value.any { it.identityKey == item.identityKey } && ru.adsrv.frpjump.ui.connections.wbSavedUndoKey(target.profile, item) !in app.pendingUndo.hidden.value
                     if (!owner()) return@retry
                     retryJob = coroutine.launch {
                         try {
