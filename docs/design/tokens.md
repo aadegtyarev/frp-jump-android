@@ -12,8 +12,9 @@ The Settings gear aligns across all three normal headers at the same standard po
 
 Use the framed [SettingsGear](../../app/src/main/java/ru/adsrv/frpjump/ui/SectionHeader.kt) at the end of the Devices, Tunnels and Sessions headers. The 38 dp surface uses the card and outline colors and the 22 dp outlined gear uses the ink color. The touch target is 48 dp and the corner radius is 10 dp. The shared Settings destination returns to the invoking tab.
 
-## WB Cloud controller action
+## WB Cloud controller services
 
-The controller row places the accent globe in a 48 dp touch target before the
-overflow menu. Connecting uses the same slot with progress and cancellation.
-Open the controller in the existing compact browser frame.
+Opening a controller takes the owner to its Tunnels scope under the shared
+header. Built-in SSH and Web use the standard card surface. Log in through
+Terminal or Files on the SSH card and open HomeUI from the Web card. Keep
+progress and cancellation reachable when search filters either card.

@@ -139,6 +139,7 @@ fun ConnectionsScreen(
     /** Opens the assistant chat with this draft (nothing is sent); null while the assistant is off: no such menu item and no such swipe. */
     onAskAssistant: ((ru.adsrv.frpjump.assistant.chat.ChatAttachment) -> Unit)? = null,
     onSettings: () -> Unit,
+    cloudContent: (@Composable (WbDeviceScope, String) -> Unit)? = null,
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val sessions by vm.actions.sessions.collectAsStateWithLifecycle(emptyList())
@@ -160,9 +161,14 @@ fun ConnectionsScreen(
     val (onlyOn, setOnlyOn) = rememberOnlyOnFilter()
     var adding by remember { mutableStateOf<DeviceGroup?>(null) }
     ConnectionsContent(state, sessions, grants, ui, actions, scopeRequest, onScopeConsumed, onlyOn, setOnlyOn,
-        onPull = vm::pull, onDisconnectAll = { done -> vm.actions.disconnectAll(done) },
+        onPull = vm::pull, onCloudPull = vm::pullCloud, onDisconnectAll = { done -> vm.actions.disconnectAll(done) },
         onDisconnectSelected = vm.actions::disconnectSelected, onForgetAssistant = vm.actions::forgetAssistant,
-        onAdd = { adding = it }, onSettings = onSettings)
+        onAdd = { adding = it }, onSettings = onSettings, cloudContent = cloudContent,
+        cloudRefreshing = { scope ->
+            val fallback = remember { kotlinx.coroutines.flow.MutableStateFlow(ru.adsrv.frpjump.wbcloud.WbCatalogView()) }
+            val view by (vm.cloudCatalog(scope)?.view ?: fallback).collectAsStateWithLifecycle()
+            view.loading
+        })
     ConnectionDialogs(ui, vm.actions, existing = vm::connections, rows = state.rows, onOpenTerminal = onOpenTerminal, onOpenFiles = onOpenFiles)
     adding?.let { group ->
         val notificationsFirst = rememberNotificationsFirst()
@@ -184,6 +190,9 @@ internal fun ConnectionsContent(
     onDisconnectAll: (() -> Unit) -> Unit, onDisconnectSelected: (Set<ru.adsrv.frpjump.tunnel.TunnelRef>) -> Unit,
     onForgetAssistant: (ConnectionRow) -> Unit, onAdd: (DeviceGroup) -> Unit,
     onSettings: () -> Unit,
+    cloudContent: (@Composable (WbDeviceScope, String) -> Unit)? = null,
+    onCloudPull: suspend (WbDeviceScope) -> Unit = {},
+    cloudRefreshing: @Composable (WbDeviceScope) -> Boolean = { false },
 ) {
     val colors = AppTheme.colors
     val context = LocalContext.current
@@ -215,7 +224,18 @@ internal fun ConnectionsContent(
         }
     }
     BackHandler(enabled = selected.isNotEmpty()) { selected = emptySet() }
-    fun included(group: DeviceGroup) = inDeviceScope(scope, group)
+    val cloudScope = wbScope(scope)
+    val cloudCoroutine = androidx.compose.runtime.rememberCoroutineScope()
+    var cloudJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    androidx.compose.runtime.DisposableEffect(lifecycle, cloudScope) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) cloudJob?.cancel()
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer); cloudJob?.cancel(); cloudJob = null }
+    }
+    fun included(group: DeviceGroup) = cloudScope == null && inDeviceScope(scope, group)
     val scoped = state.groups.filter(::included)
     val all = scoped.flatMap { it.rows }
     val selectedActive = selectedTunnelRefs(all, selected)
@@ -282,8 +302,8 @@ internal fun ConnectionsContent(
                                 .testTag("tunnels_devices_filter_surface"),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Icon(ru.adsrv.frpjump.ui.DeviceGlyph, contentDescription = stringResource(R.string.tunnels_device_filter, scope.size / 2), tint = if (scopedFilter) colors.onAccentContainer else colors.ink)
-                            if (scopedFilter) Text("${scope.size / 2}", modifier = Modifier.align(Alignment.TopEnd).padding(top = 5.dp, end = 3.dp), fontSize = 10.sp, color = colors.onAccentContainer)
+                            Icon(ru.adsrv.frpjump.ui.DeviceGlyph, contentDescription = stringResource(R.string.tunnels_device_filter, if (cloudScope != null) 1 else scope.size / 2), tint = if (scopedFilter) colors.onAccentContainer else colors.ink)
+                            if (scopedFilter) Text("${if (cloudScope != null) 1 else scope.size / 2}", modifier = Modifier.align(Alignment.TopEnd).padding(top = 5.dp, end = 3.dp), fontSize = 10.sp, color = colors.onAccentContainer)
                         }
                     }
                     if (scopedFilter) IconButton(onClick = { scope = arrayListOf(); selected = emptySet() }, modifier = Modifier.size(48.dp).testTag("tunnels_devices_reset").semantics { contentDescription = context.getString(R.string.tunnels_filter_reset) }) { Text("×", color = colors.muted) }
@@ -302,8 +322,8 @@ internal fun ConnectionsContent(
             }
         }
         PullToRefreshBox(
-            isRefreshing = state.refreshing,
-            onRefresh = onPull,
+            isRefreshing = if (cloudScope == null) state.refreshing else cloudRefreshing(cloudScope),
+            onRefresh = { if (cloudScope == null) onPull() else { cloudJob?.cancel(); cloudJob = cloudCoroutine.launch { onCloudPull(cloudScope) } } },
             modifier = Modifier.fillMaxSize().pointerInput(searching) {
                 if (searching) awaitEachGesture { awaitFirstDown(requireUnconsumed = false); closeSearch() }
             },
@@ -314,6 +334,9 @@ internal fun ConnectionsContent(
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                if (cloudScope != null && cloudContent != null) {
+                    item(key = "wb/${cloudScope.profile}/${cloudScope.organization}/${cloudScope.serial}") { cloudContent(cloudScope, query) }
+                } else {
                 item(key = "status") {
                     Column(Modifier.padding(start = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         state.tunnelStates.filterKeys { profile -> scope.isEmpty() || scope.chunked(2).any { it.firstOrNull() == profile } }.forEach { (profile, tunnels) ->
@@ -371,6 +394,7 @@ internal fun ConnectionsContent(
                     onSelect = { selected = selected + it },
                     onToggle = { selected = if (it in selected) selected - it else selected + it },
                     onAdd = onAdd.takeIf { selected.isEmpty() })
+                }
             }
         }
     }
@@ -378,7 +402,7 @@ internal fun ConnectionsContent(
         onToggle = { device ->
             selected = emptySet()
             val checked = scope.isNotEmpty() && inDeviceScope(scope, device)
-            scope = ArrayList(if (checked) scope.chunked(2).filterNot { it == listOf(device.profile, device.name) }.flatten() else scope + listOf(device.profile, device.name))
+            scope = ArrayList(if (cloudScope != null) listOf(device.profile, device.name) else if (checked) scope.chunked(2).filterNot { it == listOf(device.profile, device.name) }.flatten() else scope + listOf(device.profile, device.name))
         }, onClear = { scope = arrayListOf(); selected = emptySet() }, onDismiss = { filterOpen = false })
 
 }
@@ -400,7 +424,7 @@ internal fun DeviceFilterSheet(devices: List<DeviceGroup>, profileNames: Map<Str
     AppModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet, containerColor = colors.card) {
         Column(Modifier.fillMaxWidth().heightIn(max = 560.dp).padding(horizontal = 16.dp)) {
             SheetHeader(sheet, onDismiss = onDismiss) {
-                Text(if (scope.isEmpty()) stringResource(R.string.tunnels_picker_all) else stringResource(R.string.tunnels_selected_count, scope.size / 2), fontWeight = FontWeight.SemiBold)
+                Text(if (scope.isEmpty()) stringResource(R.string.tunnels_picker_all) else stringResource(R.string.tunnels_selected_count, if (wbScope(scope) != null) 1 else scope.size / 2), fontWeight = FontWeight.SemiBold)
             }
             OutlinedTextField(query, { query = it }, label = { Text(stringResource(R.string.devices_search)) }, modifier = Modifier.fillMaxWidth().testTag("tunnels_filter_search"), singleLine = true)
             LazyColumn(Modifier.weight(1f, fill = false).testTag("tunnels_filter_list")) {
