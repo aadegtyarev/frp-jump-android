@@ -115,6 +115,7 @@ import ru.adsrv.frpjump.ui.LogOutGlyph
 import ru.adsrv.frpjump.ui.PuzzleGlyph
 import ru.adsrv.frpjump.ui.SunMoonGlyph
 import ru.adsrv.frpjump.ui.UserGlyph
+import ru.adsrv.frpjump.ui.ServerGlyph
 import ru.adsrv.frpjump.ui.RefreshCwGlyph
 import ru.adsrv.frpjump.ui.TimerGlyph
 import ru.adsrv.frpjump.ui.KeyRoundGlyph
@@ -404,8 +405,8 @@ fun SettingsScreen(
                 value = themeLabel(settings.theme),
             )
         }
-        Group(stringResource(R.string.profiles)) {
-            SettingRow(tile = { IconTile(UserGlyph) }, label = stringResource(R.string.profiles), onClick = onProfiles, modifier = Modifier.testTag("settings_profiles")) { Chevron() }
+        Group(null) {
+            SettingRow(tile = { IconTile(ServerGlyph) }, label = stringResource(R.string.profiles), onClick = onProfiles, modifier = Modifier.testTag("settings_profiles")) { Chevron() }
         }
         profile?.let {
             ProfileGroup(

@@ -73,7 +73,7 @@ class WbCloudCatalogUiTest {
             compose.waitUntil(5000) { catalog.view.value.controllers?.size == 100 }
             compose.onNodeWithTag("devices_search_open").performClick()
             compose.onNodeWithTag("search_field").performTextInput("controller")
-            assertTrue("page 2 began", started.await(5, TimeUnit.SECONDS))
+            compose.waitUntil(5_000) { started.count == 0L }
             release.countDown()
             compose.waitUntil(10_000) { catalog.view.value.controllers?.size == 201 }
             assertEquals(listOf(1, 2, 3), pages.toList())

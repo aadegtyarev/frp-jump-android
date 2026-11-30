@@ -19,6 +19,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performClick
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
@@ -96,7 +97,8 @@ class SharedDevicesCatalogTest {
                 }
             }
         }
-        compose.onNodeWithText("beelink").assertIsDisplayed().performClick()
+        capture("shared-devices-initial")
+        compose.onNodeWithTag("device_beelink").performScrollTo().assertIsDisplayed().performClick()
         assertEquals("frp/beelink", routed)
         compose.onNodeWithText("Workshop").performClick()
         compose.waitUntil(5000) { catalog.view.value.controllers != null }
