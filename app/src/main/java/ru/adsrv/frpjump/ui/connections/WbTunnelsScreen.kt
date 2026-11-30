@@ -43,11 +43,11 @@ internal fun wbScopedRow(scope: WbDeviceScope, view: WbCatalogView): DeviceRow? 
         view.controllers.orEmpty().singleOrNull { it.name == scope.name && it.serialNumber == scope.serial }
 
 @Composable
-internal fun WbTunnelsPanel(scope: WbDeviceScope, catalog: WbCatalog?, currentProfile: String?, query: String,
+internal fun WbTunnelsPanel(scope: WbDeviceScope, catalog: WbCatalog?, routeProfile: String?, query: String,
     onWeb: (WbWebTarget) -> Unit, onTerminal: (WbTerminalTarget) -> Unit, onFiles: (WbTerminalTarget) -> Unit) {
     val view by (catalog?.view ?: remember { kotlinx.coroutines.flow.MutableStateFlow(WbCatalogView()) }).collectAsStateWithLifecycle()
-    val row = if (currentProfile == scope.profile) wbScopedRow(scope, view) else null
-    val currentProfileNow by rememberUpdatedState(currentProfile)
+    val row = if (routeProfile == scope.profile) wbScopedRow(scope, view) else null
+    val routeProfileNow by rememberUpdatedState(routeProfile)
     val coroutine = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     var webJob by remember(scope) { mutableStateOf<Job?>(null) }
@@ -60,7 +60,7 @@ internal fun WbTunnelsPanel(scope: WbDeviceScope, catalog: WbCatalog?, currentPr
         onDispose { lifecycle.removeObserver(observer); cancelWeb() }
     }
     fun eligible(): DeviceRow? = catalog?.view?.value?.let { wbScopedRow(scope, it) }
-        ?.takeIf { currentProfileNow == scope.profile && it.online && !it.stale && !it.disabled }
+        ?.takeIf { routeProfileNow == scope.profile && it.online && !it.stale && !it.disabled }
     fun terminal(files: Boolean) {
         cancelWeb()
         val found = eligible() ?: return
@@ -93,7 +93,7 @@ internal fun WbTunnelsPanel(scope: WbDeviceScope, catalog: WbCatalog?, currentPr
     }
     Column(Modifier.fillMaxWidth().testTag("wb_tunnels"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         WbTunnelsContent(scope, row, query, webLoading, view.loading, { web(WbWebKind.HOME_UI) }, { terminal(false) }, { terminal(true) }, { web(WbWebKind.SSH_PROBE) }, ::cancelWeb)
-        if (view.error != null && catalog != null && currentProfile == scope.profile && view.selected?.id == scope.organization) TextButton(onClick = { coroutine.launch { catalog.refreshController(scope.organization, scope.name, scope.serial) { currentProfileNow == scope.profile } } }) { Text(stringResource(R.string.wb_retry)) }
+        if (view.error != null && catalog != null && routeProfile == scope.profile && view.selected?.id == scope.organization) TextButton(onClick = { coroutine.launch { catalog.refreshController(scope.organization, scope.name, scope.serial) { routeProfileNow == scope.profile } } }) { Text(stringResource(R.string.wb_retry)) }
         SnackbarHost(snackbar)
     }
 }

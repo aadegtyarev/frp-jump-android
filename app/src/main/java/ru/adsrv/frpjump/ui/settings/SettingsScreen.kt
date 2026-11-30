@@ -115,6 +115,7 @@ import ru.adsrv.frpjump.ui.LogOutGlyph
 import ru.adsrv.frpjump.ui.PuzzleGlyph
 import ru.adsrv.frpjump.ui.SunMoonGlyph
 import ru.adsrv.frpjump.ui.UserGlyph
+import ru.adsrv.frpjump.ui.ServerGlyph
 import ru.adsrv.frpjump.ui.RefreshCwGlyph
 import ru.adsrv.frpjump.ui.TimerGlyph
 import ru.adsrv.frpjump.ui.KeyRoundGlyph
@@ -158,6 +159,7 @@ fun SettingsScreen(
     onBack: (() -> Unit)?,
     /** Opens the Assistant settings screen. */
     onAssistant: () -> Unit,
+    onProfiles: () -> Unit = {},
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
@@ -402,6 +404,9 @@ fun SettingsScreen(
                 onClick = { open = Open.THEME },
                 value = themeLabel(settings.theme),
             )
+        }
+        Group(null) {
+            SettingRow(tile = { IconTile(ServerGlyph) }, label = stringResource(R.string.profiles), onClick = onProfiles, modifier = Modifier.testTag("settings_profiles")) { Chevron() }
         }
         profile?.let {
             ProfileGroup(

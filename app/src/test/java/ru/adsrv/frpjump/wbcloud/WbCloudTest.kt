@@ -235,6 +235,33 @@ class WbCloudTest {
         try { session.request(api::organizations); fail() } catch (_: WbReauthenticationRequired) { }
         assertTrue(storage.text!!.contains("one"))
     }
+    @Test fun organizationLoadsHeadersThenOnlySelectedThreePages() = runBlocking {
+        val requests = mutableListOf<String>()
+        val api = makeApi { request ->
+            requests += request.url.encodedPath + "?" + request.url.encodedQuery.orEmpty()
+            if (request.url.encodedPath == "/api/v1/organizations/") 200 to """[{"id":"org-a","name":"A"},{"id":"org-b","name":"B"}]"""
+            else {
+                val page = request.url.queryParameter("page")!!.toInt()
+                val start = (page - 1) * 100 + 1
+                val rows = (start..minOf(start + 99, 201)).joinToString(",") { """{"id":"item-$it","serialNumber":"SN-$it","isAgentOk":true}""" }
+                val next = if (page < 3) "\"https://synthetic.invalid/next\"" else "null"
+                200 to """{"count":201,"next":$next,"results":[$rows]}"""
+            }
+        }
+        val session = WbSession(Memory(), Box(), api).apply { saveInitial(WbIdentity("one", "synthetic@example.invalid"), WbTokens("a", "r")) }
+        val catalog = WbCatalog(session, api)
+        catalog.refresh()
+        assertEquals(1, requests.size)
+        catalog.select(catalog.view.value.organizations!!.first())
+        assertEquals(100, catalog.view.value.controllers!!.size)
+        assertEquals(201, catalog.view.value.counts["org-a"])
+        catalog.more(); catalog.more()
+        assertEquals(201, catalog.view.value.controllers!!.size)
+        assertNull(catalog.view.value.nextPage)
+        assertEquals(4, requests.size)
+        assertTrue(requests.drop(1).all { "org-a" in it })
+    }
+
     @Test fun scopedRefreshFindsControllerBeyondFirstPage() = runBlocking {
         val pages = mutableListOf<String>()
         val api = makeApi { request ->

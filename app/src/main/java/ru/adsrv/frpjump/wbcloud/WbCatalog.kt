@@ -114,6 +114,9 @@ class WbCatalog(private val session: WbSession, private val api: WbCloudApi) : D
         val selected = _view.value.selected
         if (selected == null) loadOrganizations() else loadPage(selected, 1)
     }
+    /** Load only organization headers for the shared catalog. */
+    suspend fun refreshOrganizations(): Boolean = lock.withLock { loadOrganizations() }
+
     /** Reload the selected organization through the page containing the requested controller. */
     suspend fun refreshController(organization: String, name: String, serial: String, stillCurrent: () -> Boolean) = lock.withLock {
         val selected = _view.value.selected?.takeIf { it.id == organization } ?: return@withLock

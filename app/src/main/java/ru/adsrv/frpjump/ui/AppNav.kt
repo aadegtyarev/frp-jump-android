@@ -329,7 +329,7 @@ fun AppNav() {
                     onSettings = { nav.openSettings() },
                     onCloudOpen = { profile, organization, row ->
                         val serial = row.serialNumber
-                        if (serial != null && nav.currentDestination?.route == Routes.DEVICES && app.profiles.state.value.index.current == profile) {
+                        if (serial != null && nav.currentDestination?.route == Routes.DEVICES && app.profiles.runtime(profile)?.cloud?.view?.value?.let { it.selected?.id == organization && it.controllers.orEmpty().any { found -> found.name == row.name && found.serialNumber == serial } } == true) {
                             nav.goToTab(Tab.CONNECTIONS)
                             nav.requestTunnelScope(arrayListOf("wb", profile, organization, row.name, serial))
                         }
@@ -357,21 +357,24 @@ fun AppNav() {
                     onOpenMqtt = { nav.navigate(Routes.mqtt(it)) },
                     onAskAssistant = if (assistantEnabledNow(app)) ({ item -> nav.askAttachment(app, item) }) else null,
                     cloudContent = { selectedCloud, query ->
-                        ru.adsrv.frpjump.ui.connections.WbTunnelsPanel(selectedCloud, app.profiles.runtime(selectedCloud.profile)?.cloud,
-                            profileState.index.current, query,
+                        val catalog = profileState.runtimes[selectedCloud.profile]?.cloud
+                        fun eligibleRoute() = catalog != null && nav.currentDestination?.route == Routes.CONNECTIONS &&
+                            app.profiles.runtime(selectedCloud.profile)?.cloud === catalog
+                        ru.adsrv.frpjump.ui.connections.WbTunnelsPanel(selectedCloud, catalog,
+                            selectedCloud.profile.takeIf { catalog != null && app.profiles.runtime(it)?.cloud === catalog }, query,
                             onWeb = { target ->
-                                if (nav.currentDestination?.route == Routes.CONNECTIONS && app.profiles.state.value.index.current == target.profile) {
+                                if (eligibleRoute() && target.profile == selectedCloud.profile) {
                                     wbWebTarget = target; nav.navigate(Routes.WB_WEB)
                                 }
                             },
                             onTerminal = { target ->
-                                if (nav.currentDestination?.route == Routes.CONNECTIONS && app.profiles.state.value.index.current == target.profile) {
+                                if (eligibleRoute() && target.profile == selectedCloud.profile) {
                                     wbTerminalTarget = target; wbOpeningFiles = false; wbReplaceId = null; wbFromTerminal = false
                                     nav.navigate(Routes.WB_TERMINAL)
                                 }
                             },
                             onFiles = { target ->
-                                if (nav.currentDestination?.route == Routes.CONNECTIONS && app.profiles.state.value.index.current == target.profile) {
+                                if (eligibleRoute() && target.profile == selectedCloud.profile) {
                                     wbTerminalTarget = target; wbOpeningFiles = true; wbFilesUser = null; wbReplaceId = null; wbFromTerminal = false
                                     nav.navigate(Routes.WB_TERMINAL)
                                 }
@@ -625,6 +628,7 @@ fun AppNav() {
             val profiles by profilesVm.items.collectAsStateWithLifecycle()
             val forget by profilesVm.forget.collectAsStateWithLifecycle()
             val scope = rememberCoroutineScope()
+            var profilesOpen by rememberSaveable { mutableStateOf(false) }
             TakeUpdateAnnouncement()
             SettingsScreen(
                 vm = viewModel { SettingsViewModel(app) },
@@ -635,7 +639,9 @@ fun AppNav() {
                 onForget = { id -> profilesVm.forget(id) { scope.launch { nav.replaceAll(routeFor(app)) } } },
                 onBack = { nav.popBackStack() },
                 onAssistant = { nav.navigate(Routes.ASSISTANT_SETTINGS) { launchSingleTop = true } },
+                onProfiles = { profilesOpen = true },
             )
+            if (profilesOpen) ProfileListSheet(profilesVm, nav, app, onDismiss = { profilesOpen = false })
         }
     }
 }

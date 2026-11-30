@@ -36,9 +36,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import ru.adsrv.frpjump.R
 import ru.adsrv.frpjump.ui.connections.TunnelsHeader
-import ru.adsrv.frpjump.ui.devices.DevicesHeader
-import ru.adsrv.frpjump.ui.devices.PROFILE_SWITCHER_TAG
-import ru.adsrv.frpjump.ui.devices.TUNNELS_CHIP_TAG
+import ru.adsrv.frpjump.ui.devices.SharedDevicesHeader
 import ru.adsrv.frpjump.ui.profiles.ProfileItem
 import java.util.Locale
 
@@ -67,45 +65,33 @@ class SectionHeadersTest {
         compose.waitForIdle()
     }
 
-    private fun profile(tunnels: Int) = ProfileItem("p1", "A profile with a rather long name", "green", null, false, tunnels, current = true, removed = false)
-
-    private fun devices(tunnels: Int, search: Boolean, onSettings: () -> Unit = {}, onTunnels: () -> Unit = {}) = @Composable {
-        DevicesHeader(profile(tunnels), {}, onSettings, onSearch = if (search) ({}) else null)
-    }
-
     private fun near(a: androidx.compose.ui.unit.Dp, b: androidx.compose.ui.unit.Dp) = kotlin.math.abs(a.value - b.value) <= 0.5f
-
     private fun string(id: Int) = localized.getString(id)
 
-    private fun devicesChecks(lang: String, fontScale: Float, minSwitcherDp: Int) {
+    private fun devicesChecks(lang: String, fontScale: Float) {
         var settings = 0
-        var tunnels = 0
-        host(360, lang, fontScale, devices(1, search = true, onSettings = { settings++ }, onTunnels = { tunnels++ }))
-        // The gear: label, button, last on the right.
+        var groups = 0
+        host(360, lang, fontScale) { SharedDevicesHeader("", 2, false, {}, {}, { groups++ }, 0, { settings++ }) }
         val gear = compose.onNodeWithTag(SETTINGS_GEAR_TAG).assertIsDisplayed()
         assertEquals(string(R.string.tab_settings), gear.fetchSemanticsNode().config.getOrNull(SemanticsProperties.ContentDescription)?.single())
         assertEquals(Role.Button, gear.fetchSemanticsNode().config.getOrNull(SemanticsProperties.Role))
-        compose.onNodeWithTag(TUNNELS_CHIP_TAG).assertDoesNotExist()
-        compose.onNodeWithTag("devices_online_filter").assertIsDisplayed()
         val search = compose.onNodeWithContentDescription(string(R.string.devices_search)).assertIsDisplayed().getBoundsInRoot()
+        val group = compose.onNodeWithContentDescription(string(R.string.devices_group_filter)).assertIsDisplayed().getBoundsInRoot()
+        val online = compose.onNodeWithTag("devices_online_filter").assertIsDisplayed().getBoundsInRoot()
         val g = gear.getBoundsInRoot()
-        assertTrue("the gear is last: $g after $search", g.left >= search.right)
-        assertTrue("the gear is 48 dp: $g", near(g.width, 48.dp) && near(g.height, 48.dp))
-        assertTrue("the gear ends at the 16 dp gutter: $g", near(g.right, 344.dp))
-        // No power button on Devices.
-        compose.onNodeWithContentDescription(localized.getString(R.string.disconnect_all_count, 1)).assertDoesNotExist()
-        // The switcher keeps its width.
-        val switcher = compose.onNodeWithTag(PROFILE_SWITCHER_TAG).getBoundsInRoot().width
-        assertTrue("the switcher is $switcher, needs at least $minSwitcherDp dp", switcher >= minSwitcherDp.dp)
+        assertTrue(search.right <= group.left && group.right <= online.left && online.right <= g.left)
+        assertTrue("gear has 48dp target", near(g.width, 48.dp) && near(g.height, 48.dp))
+        assertTrue("gear ends at the 16dp gutter", near(g.right, 344.dp))
+        compose.onNodeWithContentDescription(string(R.string.devices_group_filter)).performClick()
         gear.performClick()
-        assertEquals(0, tunnels)
+        assertEquals(1, groups)
         assertEquals(1, settings)
     }
 
-    @Test fun devicesEnAtNormalFont() = devicesChecks("en", 1f, 126)
-    @Test fun devicesRuAtNormalFont() = devicesChecks("ru", 1f, 126)
-    @Test fun devicesEnAtDoubleFont() = devicesChecks("en", 2f, 66)
-    @Test fun devicesRuAtDoubleFont() = devicesChecks("ru", 2f, 66)
+    @Test fun devicesEnAtNormalFont() = devicesChecks("en", 1f)
+    @Test fun devicesRuAtNormalFont() = devicesChecks("ru", 1f)
+    @Test fun devicesEnAtDoubleFont() = devicesChecks("en", 2f)
+    @Test fun devicesRuAtDoubleFont() = devicesChecks("ru", 2f)
 
     private fun devicesAndTunnelsGearShareFrame(width: Int) {
         val showTunnels = mutableStateOf(false)
@@ -116,49 +102,28 @@ class SectionHeadersTest {
                 onFilter = {}, stopBusy = false, onStopAll = {}, onSettings = {},
                 deviceFilter = { Box(Modifier.size(48.dp)) },
                 modifier = Modifier.statusBarsPadding().mainTabHeaderFrame(),
-            ) else DevicesHeader(profile(1), {}, {}, onSearch = {})
+            ) else SharedDevicesHeader("", 1, false, {}, {}, {}, 0, {})
         }
         val devicesGear = compose.onNodeWithTag(SETTINGS_GEAR_TAG).getBoundsInRoot()
-        val profileFace = compose.onNodeWithTag("profile_switcher_surface", useUnmergedTree = true).getBoundsInRoot()
+        val devicesFace = compose.onNodeWithTag("devices_search_surface", useUnmergedTree = true).getBoundsInRoot()
         val gearFace = compose.onNodeWithTag("settings_gear_surface", useUnmergedTree = true).getBoundsInRoot()
-        assertTrue("profile and gear faces are 38 dp", near(profileFace.height, 38.dp) && near(gearFace.height, 38.dp))
-        assertTrue("leading face inset", near(profileFace.left, 21.dp))
+        assertTrue("search and gear faces are 38dp", near(devicesFace.height, 38.dp) && near(gearFace.height, 38.dp))
         compose.runOnIdle { showTunnels.value = true }
         val tunnelsGear = compose.onNodeWithTag(SETTINGS_GEAR_TAG).getBoundsInRoot()
-        assertTrue("gear bounds match at $width dp: $devicesGear and $tunnelsGear", devicesGear == tunnelsGear)
-        val searchFace = compose.onNodeWithTag("tunnels_search_surface", useUnmergedTree = true).getBoundsInRoot()
-        assertTrue("search face starts at the same inset", near(searchFace.left, profileFace.left))
+        assertTrue("gear bounds match at $width dp", devicesGear == tunnelsGear)
+        val tunnelsFace = compose.onNodeWithTag("tunnels_search_surface", useUnmergedTree = true).getBoundsInRoot()
+        assertTrue("search faces share inset", near(tunnelsFace.left, devicesFace.left))
     }
-
     @Test fun gearFrameAt320() = devicesAndTunnelsGearShareFrame(320)
     @Test fun gearFrameAt390() = devicesAndTunnelsGearShareFrame(390)
 
-    @Test fun devicesQueryKeepsFaceGap() {
-        host(390, "en", 1f) {
-            DevicesHeader(profile(1), {}, {}, query = "server", onSearch = {})
-        }
-        val search = compose.onNodeWithTag("devices_search_surface", useUnmergedTree = true).getBoundsInRoot()
-        val filter = compose.onNodeWithTag("devices_online_filter").getBoundsInRoot()
-        assertTrue("query face keeps the trailing 5dp inset", near(filter.left - search.right, 5.dp))
-        assertTrue("query face is 38dp tall", near(search.height, 38.dp))
-    }
-
-    @Test fun devicesLongQueryKeepsProfileAndTargetsAt320DoubleFont() {
-        host(320, "en", 2f) {
-            DevicesHeader(profile(1), {}, {}, online = 123, query = "a very long retained search", onSearch = {})
-        }
-        val profileBounds = compose.onNodeWithTag(PROFILE_SWITCHER_TAG).getBoundsInRoot()
-        val searchBounds = compose.onNodeWithTag("devices_search_open").getBoundsInRoot()
-        val filterBounds = compose.onNodeWithTag("devices_online_filter").getBoundsInRoot()
-        assertTrue("profile keeps a 48dp target", profileBounds.width >= 48.dp)
-        assertTrue("search keeps a 48dp target", searchBounds.width >= 48.dp)
-        assertTrue("search and filter do not overlap", searchBounds.right <= filterBounds.left)
-    }
-
-    @Test fun devicesWithNoTunnelsHaveNoChip() {
-        host(360, "en", 1f, devices(0, search = false))
-        compose.onNodeWithTag(TUNNELS_CHIP_TAG).assertDoesNotExist()
-        compose.onNodeWithTag(SETTINGS_GEAR_TAG).assertIsDisplayed()
+    @Test fun devicesLongQueryKeepsTargetsAt320DoubleFont() {
+        host(320, "en", 2f) { SharedDevicesHeader("a very long retained search", 123, false, {}, {}, {}, 0, {}) }
+        val search = compose.onNodeWithTag("devices_search_open").getBoundsInRoot()
+        val groups = compose.onNodeWithTag("devices_group_filter").getBoundsInRoot()
+        val online = compose.onNodeWithTag("devices_online_filter").getBoundsInRoot()
+        assertTrue("search has a usable target", search.width >= 48.dp)
+        assertTrue("targets do not overlap", search.right <= groups.left && groups.right <= online.left)
     }
 
     @Test fun sessionsHeaderHasTheGear() {

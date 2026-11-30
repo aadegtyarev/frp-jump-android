@@ -27,7 +27,6 @@ import ru.adsrv.frpjump.store.CredentialStore
 import ru.adsrv.frpjump.tunnel.*
 import ru.adsrv.frpjump.undo.PendingUndo
 import ru.adsrv.frpjump.ui.connections.connectionsUiState
-import ru.adsrv.frpjump.ui.devices.devicesUiState
 
 /** Real owners over memory files and intercepted synthetic HTTP; never activated or polled. */
 class SyntheticProfileInformation : AutoCloseable {
@@ -149,10 +148,11 @@ class ProfileInformationTest {
         assertEquals(listOf("one", "two"), connections.groups.first { it.profile == "work" && it.name == "same" }.rows.map { it.connection.id })
         assertEquals(mapOf("work" to "green", "home" to "green"), connections.colors)
         assertTrue(connections.manyProfiles)
-        val ui = devicesUiState(information, true)
-        assertEquals(listOf("no-connections", "same", "other"), ui.devices!!.map { it.name })
-        assertEquals(DomainError.ServerError("private-error"), ui.error); assertEquals(Instant.EPOCH, ui.staleSince); assertTrue(ui.refreshing); assertTrue(ui.unreachable)
-        assertNull(devicesUiState(information.copy(current = "home"), false).devices)
+        assertEquals(listOf("no-connections", "same", "other"), part.devices!!.devices!!.map { it.name })
+        assertEquals(DomainError.ServerError("private-error"), part.devices!!.error)
+        assertEquals(Instant.EPOCH, part.devices!!.updatedAt)
+        assertTrue(part.devices!!.unreachable)
+        assertNull(home.devices!!.devices)
         val hidden = setOf(PendingUndo.connectionKey("work", "one"), PendingUndo.tunnelKey("work", "other", 502))
         val undone = profileInformationPart(p, saved, tunnels, hidden, devices)
         assertEquals(listOf("two"), undone.rows.map { it.connection.id })
