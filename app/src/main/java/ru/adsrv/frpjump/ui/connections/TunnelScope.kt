@@ -12,3 +12,20 @@ internal fun inDeviceScope(scope: List<String>, group: DeviceGroup): Boolean =
 internal fun selectedTunnelRefs(rows: List<ConnectionRow>, selected: Set<String>): Set<TunnelRef> =
     rows.asSequence().filter { it.key in selected && it.active }
         .map { TunnelRef(it.profile, it.connection.device, it.connection.port) }.toSet()
+
+/** WB identities are presentation scopes, never FRP tunnel references. */
+internal fun WbSavedRow.scopeKey(): String = "wb:${item.organization}:${item.controller}:${item.serial}"
+internal fun inSavedScope(scope: List<String>, row: WbSavedRow): Boolean = scope.isEmpty() ||
+    scope.chunked(2).any { it.size == 2 && it[0] == row.profile && it[1] == row.scopeKey() }
+
+internal fun wbSavedMatches(row: WbSavedRow, query: String, context: android.content.Context): Boolean =
+    listOf(row.item.deviceTitle, row.item.serial, row.item.title, row.item.port?.toString().orEmpty(),
+        context.getString(if (row.item.kind == ru.adsrv.frpjump.wbcloud.WbSavedKind.SSH) ru.adsrv.frpjump.R.string.kind_ssh else ru.adsrv.frpjump.R.string.kind_web))
+        .any { ru.adsrv.frpjump.devices.searchMatches(it, query) }
+
+/** Separate WB shortcut key, shared by both scoped and global projections. */
+internal fun wbSavedUndoKey(profile: String, item: ru.adsrv.frpjump.wbcloud.WbSavedTunnel): String =
+    ru.adsrv.frpjump.undo.PendingUndo.connectionKey(profile, "wb:${item.key}")
+
+internal fun visibleWbSaved(rows: List<WbSavedRow>, hidden: Set<String>): List<WbSavedRow> =
+    rows.filterNot { wbSavedUndoKey(it.profile, it.item) in hidden }

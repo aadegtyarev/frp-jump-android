@@ -23,6 +23,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -345,7 +346,53 @@ fun AppNav() {
         composable(Routes.CONNECTIONS) { entry ->
             val scopeRequest by entry.savedStateHandle.getStateFlow<ArrayList<String>?>(TUNNEL_SCOPE, null).collectAsStateWithLifecycle()
             val profileState by app.profiles.state.collectAsStateWithLifecycle()
+            val hiddenWb by app.pendingUndo.hidden.collectAsStateWithLifecycle()
+            val routeActive = remember(entry) { java.util.concurrent.atomic.AtomicBoolean(false) }
+            DisposableEffect(entry) {
+                val observer = androidx.lifecycle.LifecycleEventObserver { _, _ ->
+                    routeActive.set(entry.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))
+                }
+                entry.lifecycle.addObserver(observer)
+                routeActive.set(entry.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))
+                onDispose { routeActive.set(false); entry.lifecycle.removeObserver(observer) }
+            }
+            fun removeSaved(profile: String, item: ru.adsrv.frpjump.wbcloud.WbSavedTunnel) {
+                val runtime = app.profiles.runtime(profile) ?: return
+                val store = runtime.wbSavedTunnels ?: return
+                val key = ru.adsrv.frpjump.ui.connections.wbSavedUndoKey(profile, item)
+                if (!routeActive.get() || item !in store.items.value || key in app.pendingUndo.hidden.value) return
+                app.pendingUndo.enqueue(key, commit = {
+                    try {
+                        withContext(Dispatchers.IO) {
+                            app.profiles.withCurrentRuntime(profile, runtime) {
+                                if (item in store.items.value) store.remove(item.key)
+                            }
+                        }
+                    } catch (e: CancellationException) { throw e }
+                    catch (e: Exception) { app.notices.show(Texts.get(R.string.delete_failed, e.userMessage()), NoticeKind.WARN, long = true) }
+                })
+            }
+            var wbAdding by remember { mutableStateOf<Pair<ru.adsrv.frpjump.ui.connections.WbSavedRow, Boolean>?>(null) }
             TabFrame(Tab.CONNECTIONS, nav) {
+                val savedCard: @Composable (ru.adsrv.frpjump.ui.connections.WbSavedRow) -> Unit = { row ->
+                        val runtime = profileState.runtimes[row.profile]
+                        val catalog = runtime?.cloud
+                        val store = runtime?.wbSavedTunnels
+                        fun localOwner() = routeActive.get() && runtime != null && store != null &&
+                            app.profiles.runtime(row.profile) === runtime && store.items.value.contains(row.item) &&
+                            ru.adsrv.frpjump.ui.connections.wbSavedUndoKey(row.profile, row.item) !in app.pendingUndo.hidden.value
+                        fun owner() = localOwner() && catalog != null && !catalog.view.value.reauthentication
+                        ru.adsrv.frpjump.ui.connections.WbSavedCard(row, catalog, ::owner,
+                            onWeb = { target -> if (owner() && nav.currentDestination?.route == Routes.CONNECTIONS) { wbWebTarget = target; nav.navigate(Routes.WB_WEB) } },
+                            onTerminal = { target -> if (owner() && nav.currentDestination?.route == Routes.CONNECTIONS) {
+                                wbTerminalTarget = target; wbOpeningFiles = false; wbReplaceId = null; wbFromTerminal = false; nav.navigate(Routes.WB_TERMINAL)
+                            } },
+                            onFiles = { target -> if (owner() && nav.currentDestination?.route == Routes.CONNECTIONS) {
+                                wbTerminalTarget = target; wbOpeningFiles = true; wbFilesUser = null; wbReplaceId = null; wbFromTerminal = false; nav.navigate(Routes.WB_TERMINAL)
+                            } },
+                            localOwner = ::localOwner,
+                            onRemove = { item -> removeSaved(row.profile, item) })
+                }
                 ConnectionsScreen(
                     vm = viewModel { ConnectionsViewModel(app) },
                     scopeRequest = scopeRequest,
@@ -356,32 +403,57 @@ fun AppNav() {
                     onOpenFiles = { nav.navigate(Routes.files(it)) },
                     onOpenMqtt = { nav.navigate(Routes.mqtt(it)) },
                     onAskAssistant = if (assistantEnabledNow(app)) ({ item -> nav.askAttachment(app, item) }) else null,
+                    savedCloudContent = savedCard,
+                    onCloudAdd = { row -> wbAdding = row to true },
                     cloudContent = { selectedCloud, query ->
-                        val catalog = profileState.runtimes[selectedCloud.profile]?.cloud
-                        fun eligibleRoute() = catalog != null && nav.currentDestination?.route == Routes.CONNECTIONS &&
-                            app.profiles.runtime(selectedCloud.profile)?.cloud === catalog
+                        val runtime = profileState.runtimes[selectedCloud.profile]
+                        val catalog = runtime?.cloud
+                        val fallback = remember { kotlinx.coroutines.flow.MutableStateFlow(emptyList<ru.adsrv.frpjump.wbcloud.WbSavedTunnel>()) }
+                        val savedItems by (runtime?.wbSavedTunnels?.items ?: fallback).collectAsStateWithLifecycle()
                         ru.adsrv.frpjump.ui.connections.WbTunnelsPanel(selectedCloud, catalog,
                             selectedCloud.profile.takeIf { catalog != null && app.profiles.runtime(it)?.cloud === catalog }, query,
-                            isOwner = { eligibleRoute() },
-                            onWeb = { target ->
-                                if (eligibleRoute() && target.profile == selectedCloud.profile) {
-                                    wbWebTarget = target; nav.navigate(Routes.WB_WEB)
-                                }
+                            isOwner = { routeActive.get() && runtime != null && app.profiles.runtime(selectedCloud.profile) === runtime },
+                            savedItems = savedItems.filterNot { ru.adsrv.frpjump.ui.connections.wbSavedUndoKey(selectedCloud.profile, it) in hiddenWb },
+                            storeAvailable = runtime?.wbSavedTunnels?.available == true,
+                            onAdd = { selected, device ->
+                                val item = ru.adsrv.frpjump.wbcloud.WbSavedTunnel(selected.organization, selected.name, selected.serial,
+                                    (device.label?.takeIf { it.isNotBlank() } ?: selected.serial).take(128),
+                                    ru.adsrv.frpjump.wbcloud.WbSavedKind.SSH,
+                                    organizationTitle = catalog?.view?.value?.selected?.name?.take(128).orEmpty())
+                                wbAdding = ru.adsrv.frpjump.ui.connections.WbSavedRow(selected.profile, item) to false
                             },
-                            onTerminal = { target ->
-                                if (eligibleRoute() && target.profile == selectedCloud.profile) {
-                                    wbTerminalTarget = target; wbOpeningFiles = false; wbReplaceId = null; wbFromTerminal = false
-                                    nav.navigate(Routes.WB_TERMINAL)
-                                }
-                            },
-                            onFiles = { target ->
-                                if (eligibleRoute() && target.profile == selectedCloud.profile) {
-                                    wbTerminalTarget = target; wbOpeningFiles = true; wbFilesUser = null; wbReplaceId = null; wbFromTerminal = false
-                                    nav.navigate(Routes.WB_TERMINAL)
-                                }
-                            })
+                            savedContent = savedCard)
                     },
                 )
+                wbAdding?.let { (anchor, savedOrigin) ->
+                    val runtime = profileState.runtimes[anchor.profile]
+                    val catalog = runtime?.cloud
+                    val store = runtime?.wbSavedTunnels
+                    if (runtime != null && catalog != null && store != null) {
+                        fun owner(): Boolean {
+                            if (!routeActive.get() || app.profiles.runtime(anchor.profile) !== runtime || !store.available || catalog.view.value.reauthentication) return false
+                            if (savedOrigin) return store.items.value.any { it.key == anchor.item.key && ru.adsrv.frpjump.ui.connections.wbSavedUndoKey(anchor.profile, it) !in app.pendingUndo.hidden.value }
+                            val target = ru.adsrv.frpjump.ui.connections.WbDeviceScope(anchor.profile, anchor.item.organization, anchor.item.controller, anchor.item.serial)
+                            return ru.adsrv.frpjump.ui.connections.wbScopedRow(target, catalog.view.value)?.let { it.online && !it.stale && !it.disabled } == true
+                        }
+                        ru.adsrv.frpjump.ui.connections.WbSavedEditor(anchor.item, catalog, ::owner,
+                            onSave = { item ->
+                                check(item.organization == anchor.item.organization && item.controller == anchor.item.controller && item.serial == anchor.item.serial)
+                                val job = kotlinx.coroutines.currentCoroutineContext()
+                                var saved = false
+                                withContext(Dispatchers.IO) {
+                                    app.profiles.withCurrentRuntime(anchor.profile, runtime) {
+                                        job.ensureActive(); check(owner() && ru.adsrv.frpjump.ui.connections.wbSavedUndoKey(anchor.profile, item) !in app.pendingUndo.hidden.value); store.save(item); saved = true
+                                    }
+                                }
+                                check(saved)
+                            }, onDismiss = { wbAdding = null },
+                            canSave = { kind, port ->
+                                val candidate = anchor.item.copy(kind = kind, port = port, serviceId = if (kind == ru.adsrv.frpjump.wbcloud.WbSavedKind.WEB_SERVICE) "pending" else null)
+                                ru.adsrv.frpjump.ui.connections.wbSavedUndoKey(anchor.profile, candidate) !in app.pendingUndo.hidden.value
+                            })
+                    }
+                }
             }
         }
         composable(Routes.SESSIONS) {

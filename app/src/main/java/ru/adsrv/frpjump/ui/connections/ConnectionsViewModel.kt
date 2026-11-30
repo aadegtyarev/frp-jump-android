@@ -9,6 +9,9 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import ru.adsrv.frpjump.FrpJumpApp
@@ -20,11 +23,15 @@ import ru.adsrv.frpjump.devices.DeviceSource
 import ru.adsrv.frpjump.ssh.SshAuthMethod
 import ru.adsrv.frpjump.tunnel.Waiting
 
+data class WbSavedRow(val profile: String, val item: ru.adsrv.frpjump.wbcloud.WbSavedTunnel)
+
 data class ConnectionsUiState(
     /**
      * By device, in the stable order of [groupByDevice].
      */
     val groups: List<DeviceGroup> = emptyList(),
+    val wbSaved: List<WbSavedRow> = emptyList(),
+    val wbSavedUnavailableProfiles: Set<String> = emptySet(),
     /** Profile colour names by profile id. */
     val colors: Map<String, String> = emptyMap(),
     val profileNames: Map<String, String> = emptyMap(),
@@ -42,10 +49,11 @@ data class ConnectionsUiState(
     /** A pull to refresh is asking the servers. */
     val refreshing: Boolean = false,
 ) {
+    val wbSavedUnavailable: Boolean get() = wbSavedUnavailableProfiles.isNotEmpty()
     val rows: List<ConnectionRow> get() = groups.flatMap { it.rows }
 
     /** The groups come from more than one profile: each header shows its profile's colour. */
-    val manyProfiles: Boolean get() = groups.map { it.profile }.distinct().size > 1
+    val manyProfiles: Boolean get() = (groups.map { it.profile } + wbSaved.map { it.profile }).distinct().size > 1
 }
 
 /** Every profile's connections, grouped by device. */
@@ -57,8 +65,21 @@ class ConnectionsViewModel(private val app: FrpJumpApp) : ViewModel() {
     /** The tab is on screen. */
     private val visible = MutableStateFlow(false)
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val wbSaved = app.profiles.state.flatMapLatest { profiles ->
+        val stores = profiles.runtimes.values.mapNotNull { runtime -> runtime.wbSavedTunnels?.let { runtime.id to it } }
+        if (stores.isEmpty()) flowOf(emptyList())
+        else combine(stores.map { (id, store) -> store.items.map { items -> items.map { WbSavedRow(id, it) } } }) { it.flatMap { rows -> rows } }
+    }
+
+    private val visibleWbSaved = combine(wbSaved, app.pendingUndo.hidden) { saved, hidden ->
+        visibleWbSaved(saved, hidden)
+    }
+
     val state: StateFlow<ConnectionsUiState> =
-        combine(app.profileInformation.observe().map(::connectionsUiState), app.profiles.restorePending, app.profiles.restoreWaiting, app.profiles.disconnectAllFailed, refreshing) { s, pending, waiting, failed, busy ->
+        combine(combine(app.profileInformation.observe().map(::connectionsUiState), visibleWbSaved, app.profiles.state) { value, saved, profiles ->
+            value.copy(wbSaved = saved, wbSavedUnavailableProfiles = profiles.runtimes.values.filter { it.wbSavedTunnels?.available == false }.map { it.id }.toSet())
+        }, app.profiles.restorePending, app.profiles.restoreWaiting, app.profiles.disconnectAllFailed, refreshing) { s, pending, waiting, failed, busy ->
             s.copy(restoring = pending, restoreWaiting = waiting, disconnectAllFailed = failed, refreshing = busy)
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ConnectionsUiState())
 

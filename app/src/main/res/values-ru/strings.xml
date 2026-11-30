@@ -1796,4 +1796,6 @@
     <string name="wb_web_service_save_uncertain">Не удалось подтвердить сохранение. Обновите список сервисов перед повторной попыткой.</string>
     <string name="wb_web_services_refresh">Обновить сервисы</string>
     <string name="wb_web_service_limit">Достигнут предел сервисов контроллера.</string>
+    <string name="wb_saved_unavailable">Сохранённые туннели WB Cloud недоступны.</string>
+    <string name="wb_remove_saved">Убрать из списка</string>
 </resources>

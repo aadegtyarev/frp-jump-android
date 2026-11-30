@@ -87,6 +87,31 @@ class WbCatalog(private val session: WbSession, private val api: WbCloudApi) : D
     private fun terminalOrganizationAllowed(id: String, snapshot: WbCatalogView, denied: Set<String>): Boolean =
         !snapshot.reauthentication && id !in denied && snapshot.organizations.orEmpty().any { it.id == id }
 
+    /** Revalidate a saved target without changing the organization selected on Devices. */
+    internal suspend fun confirmSaved(item: WbSavedTunnel, owner: () -> Boolean): Boolean {
+        return try {
+        if (!item.valid() || !owner()) return false
+        if (view.value.organizations == null && !lock.withLock { if (view.value.organizations != null) true else loadOrganizations(owner) }) return false
+        if (!terminalOrganizationAllowed(item.organization, view.value, emptySet())) return false
+        val confirmed = session.request { access ->
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            if (!owner()) return@request false
+            val controller = api.controller(access, item.serial)
+            if (controller.id != item.controller || controller.serialNumber != item.serial ||
+                controller.organization.id != item.organization || !controller.isAgentOk) return@request false
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            if (!owner()) return@request false
+            if (item.kind == WbSavedKind.WEB_SERVICE && api.services(access, item.serial).none { it.id == item.serviceId && it.port == item.port }) return@request false
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            owner()
+        }
+        if (confirmed) terminalDeniedOrganizations.update { it - item.organization }
+        confirmed
+    } catch (e: WbReauthenticationRequired) { lock.withLock { fail(e) }; false }
+      catch (e: CancellationException) { throw e }
+      catch (_: Exception) { false }
+    }
+
     private fun serviceAllowed(organization: String, controller: String, serial: String): Boolean {
         val current = view.value
         return !current.reauthentication && current.selected?.id == organization &&
@@ -114,6 +139,34 @@ class WbCatalog(private val session: WbSession, private val api: WbCloudApi) : D
             }
         } catch (e: WbReauthenticationRequired) { lock.withLock { fail(e) }; throw e }
           catch (e: WbHttpException) { if (e.status == 403) lock.withLock { fail(e, organization) }; throw e }
+    }
+
+    /** Service management for an exact saved/scoped controller without changing catalog selection. */
+    internal suspend fun servicesForTarget(target: WbSavedTunnel, owner: () -> Boolean): List<WbService> {
+        val controller = target.copy(kind = WbSavedKind.SSH, serviceId = null, port = null)
+        check(confirmSaved(controller, owner))
+        return try {
+            session.request { access ->
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                check(owner())
+                api.services(access, target.serial)
+            }
+        } catch (e: WbReauthenticationRequired) { lock.withLock { fail(e) }; throw e }
+          catch (e: WbHttpException) { if (e.status == 403) lock.withLock { fail(e, target.organization) }; throw e }
+    }
+
+    internal suspend fun addServiceForTarget(target: WbSavedTunnel, port: Int, name: String, owner: () -> Boolean): WbService {
+        require(validWbServicePort(port) && name.length <= 64)
+        val controller = target.copy(kind = WbSavedKind.SSH, serviceId = null, port = null)
+        check(confirmSaved(controller, owner))
+        return try {
+            session.request { access ->
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                check(owner())
+                api.addService(access, target.serial, port, name)
+            }
+        } catch (e: WbReauthenticationRequired) { lock.withLock { fail(e) }; throw e }
+          catch (e: WbHttpException) { if (e.status == 403) lock.withLock { fail(e, target.organization) }; throw e }
     }
 
     internal suspend fun webUrl(serial: String, kind: WbWebKind = WbWebKind.HOME_UI, admit: () -> Boolean = { true }): String? = try {
@@ -207,10 +260,15 @@ class WbCatalog(private val session: WbSession, private val api: WbCloudApi) : D
         }
     }
 
-    private suspend fun loadOrganizations(): Boolean {
+    private suspend fun loadOrganizations(admit: () -> Boolean = { true }): Boolean {
+        if (!admit()) return false
         _view.update { it.copy(loading = true, error = null) }
         return try {
-            val organizations = session.request(api::organizations)
+            val organizations = session.request { access ->
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                if (!admit()) throw CancellationException("Target no longer available")
+                api.organizations(access)
+            }
             applyOrganizations(organizations)
             _view.update { it.copy(loading = false, reauthentication = false) }
             true
