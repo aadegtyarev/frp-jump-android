@@ -459,6 +459,11 @@ The optional `http_post` sends one owner-requested literal UTF-8 body (up to 8,1
 
 A same-turn selected saved tunnel or a successful `profile_information` page can issue a reference for each saved SSH, Web, MQTT or TCP connection it includes. Put the reference in its own top-level paragraph to offer an “Open tunnel” action labeled with the profile, device and connection. The app checks the saved target again on tap. Ready SSH, Web and MQTT use their ordinary open actions. A stopped or pending tunnel, or a TCP port, opens the exact connection card. A missing or changed target shows a notice in the same chat. Back returns to that chat. The action grants no tool permission and does not start a tunnel. The reference follows the same encrypted retention as a terminal reference.
 
+Explicitly selected WB Cloud saved tunnels attach the visible label and exact
+profile, organization, controller, kind and service identity as local metadata.
+Mixed FRP and WB selection uses the same draft. Each adapter's available
+navigation references and tool permissions are determined independently.
+
 If parsing fails, the original answer remains selectable. User text is literal.
 
 WB Cloud terminal rows in `terminal_tabs` come from the app's owner-tab

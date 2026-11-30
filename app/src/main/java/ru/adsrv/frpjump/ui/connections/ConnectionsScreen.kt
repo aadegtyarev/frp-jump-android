@@ -126,6 +126,9 @@ import ru.adsrv.frpjump.ui.wasOnline
  * the rest. Each connection is the device card's own card. Search by
  * device or connection name once there are many.
  */
+typealias WbCardRenderer = @Composable (WbSavedRow, WbCardUi) -> Unit
+typealias WbScopedRenderer = @Composable (WbDeviceScope, String, Boolean, @Composable (WbSavedRow, String?) -> Unit) -> Unit
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun ConnectionsScreen(
@@ -139,8 +142,9 @@ fun ConnectionsScreen(
     /** Opens the assistant chat with this draft (nothing is sent); null while the assistant is off: no such menu item and no such swipe. */
     onAskAssistant: ((ru.adsrv.frpjump.assistant.chat.ChatAttachment) -> Unit)? = null,
     onSettings: () -> Unit,
-    cloudContent: (@Composable (WbDeviceScope, String) -> Unit)? = null,
-    savedCloudContent: (@Composable (WbSavedRow) -> Unit)? = null,
+    cloudContent: WbScopedRenderer? = null,
+    savedCloudContent: WbCardRenderer? = null,
+    onAskSelected: ((List<ConnectionRow>, List<WbSavedRow>) -> Boolean)? = null,
     onCloudAdd: (WbSavedRow) -> Unit = {},
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
@@ -165,7 +169,7 @@ fun ConnectionsScreen(
     ConnectionsContent(state, sessions, grants, ui, actions, scopeRequest, onScopeConsumed, onlyOn, setOnlyOn,
         onPull = vm::pull, onCloudPull = vm::pullCloud, onDisconnectAll = { done -> vm.actions.disconnectAll(done) },
         onDisconnectSelected = vm.actions::disconnectSelected, onForgetAssistant = vm.actions::forgetAssistant,
-        onAdd = { adding = it }, onSettings = onSettings, cloudContent = cloudContent, savedCloudContent = savedCloudContent, onCloudAdd = onCloudAdd,
+        onAdd = { adding = it }, onSettings = onSettings, cloudContent = cloudContent, savedCloudContent = savedCloudContent, onCloudAdd = onCloudAdd, onAskSelected = onAskSelected,
         cloudRefreshing = { scope ->
             val fallback = remember { kotlinx.coroutines.flow.MutableStateFlow(ru.adsrv.frpjump.wbcloud.WbCatalogView()) }
             val view by (vm.cloudCatalog(scope)?.view ?: fallback).collectAsStateWithLifecycle()
@@ -192,8 +196,9 @@ internal fun ConnectionsContent(
     onDisconnectAll: (() -> Unit) -> Unit, onDisconnectSelected: (Set<ru.adsrv.frpjump.tunnel.TunnelRef>) -> Unit,
     onForgetAssistant: (ConnectionRow) -> Unit, onAdd: (DeviceGroup) -> Unit,
     onSettings: () -> Unit,
-    cloudContent: (@Composable (WbDeviceScope, String) -> Unit)? = null,
-    savedCloudContent: (@Composable (WbSavedRow) -> Unit)? = null,
+    cloudContent: WbScopedRenderer? = null,
+    savedCloudContent: WbCardRenderer? = null,
+    onAskSelected: ((List<ConnectionRow>, List<WbSavedRow>) -> Boolean)? = null,
     onCloudAdd: (WbSavedRow) -> Unit = {},
     onCloudPull: suspend (WbDeviceScope) -> Unit = {},
     cloudRefreshing: @Composable (WbDeviceScope) -> Boolean = { false },
@@ -249,12 +254,28 @@ internal fun ConnectionsContent(
     val actionActive = selectedTunnelRefs(actionRows, actionRows.map { it.key }.toSet())
     val count = actionActive.size + if (scope.isEmpty() && query.isBlank()) restoring ?: 0 else 0
     val view = tunnelsView(scoped, onlyOn, query, label)
-    val wbScoped = state.wbSaved.filter { inSavedScope(scope, it) }
+    val wbScoped = state.wbSaved.filter { row ->
+        if (cloudScope != null) row.profile == cloudScope.profile && row.item.organization == cloudScope.organization && row.item.controller == cloudScope.name && row.item.serial == cloudScope.serial
+        else inSavedScope(scope, row)
+    }
     val wbVisible = if (onlyOn && count > 0) emptyList() else wbScoped.filter { wbSavedMatches(it, query, context) }
 
     // The row swiped open, one at a time; Back closes it first. A finger landing anywhere else, a scroll or a pull closes it too.
     val openRow = remember { OpenRow() }
     BackHandler(enabled = openRow.name != null) { openRow.close() }
+    val renderWb: @Composable (WbSavedRow, String?) -> Unit = { row, deviceName ->
+        val key = row.selectionKey()
+        val selectionLabel = listOf(row.item.title.ifBlank { row.item.kind.name }, row.item.deviceTitle, profileLabel(row.profile, state.profileNames)).joinToString(" · ")
+        SelectableTunnelRow(selectionLabel, selected.isNotEmpty(), key in selected,
+            onToggle = { selected = if (key in selected) selected - key else selected + key }) {
+            savedCloudContent?.invoke(row, WbCardUi(openRow, { selected = selected + key }, deviceName))
+        }
+    }
+    LaunchedEffect(actionRows, wbVisible) {
+        val eligible = actionRows.map { it.key }.toSet() + wbVisible.map { it.selectionKey() }
+        selected = selected intersect eligible
+    }
+
     val listState = rememberLazyListState()
     LaunchedEffect(listState, openRow) {
         snapshotFlow { listState.isScrollInProgress }.collect { if (it) openRow.close() }
@@ -321,8 +342,15 @@ internal fun ConnectionsContent(
         if (selected.isNotEmpty()) Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 16.dp, end = 16.dp, top = 8.dp).testTag("tunnels_selection"), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { selected = emptySet() }) { Text("×", modifier = Modifier.semantics { contentDescription = context.getString(R.string.close) }) }
             Text(stringResource(R.string.tunnels_selected_count, selected.size), modifier = Modifier.weight(1f))
-            IconButton(onClick = { selected = (view.favorites.map { it.row } + view.groups.flatMap { it.rows }).map { it.key }.toSet() }, modifier = Modifier.testTag("tunnels_select_all")) {
+            IconButton(onClick = { selected = (view.favorites.map { it.row } + view.groups.flatMap { it.rows }).map { it.key }.toSet() + wbVisible.map { it.selectionKey() } }, modifier = Modifier.testTag("tunnels_select_all")) {
                 Icon(ru.adsrv.frpjump.ui.SelectAllGlyph, contentDescription = stringResource(R.string.tunnels_select_all))
+            }
+            if (onAskSelected != null) IconButton(enabled = actionRows.none { it.key in selected && !it.saved }, onClick = {
+                val frp = actionRows.filter { it.key in selected }
+                val wb = wbVisible.filter { it.selectionKey() in selected }
+                if (frp.size + wb.size == selected.size && frp.all { it.saved } && onAskSelected(frp, wb)) selected = emptySet()
+            }, modifier = Modifier.testTag("tunnels_ask_selected")) {
+                Icon(AssistantGlyph, contentDescription = stringResource(R.string.terminal_ask_assistant), tint = colors.ink)
             }
             IconButton(onClick = { onDisconnectSelected(selectedActive); selected = emptySet() }, enabled = selectedActive.isNotEmpty(), modifier = Modifier.testTag("tunnels_stop_selected")) {
                 Icon(ru.adsrv.frpjump.ui.PowerGlyph, contentDescription = stringResource(R.string.tunnels_stop_selected, selectedActive.size), tint = colors.error)
@@ -342,7 +370,7 @@ internal fun ConnectionsContent(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (cloudScope != null && cloudContent != null) {
-                    item(key = "wb/${cloudScope.profile}/${cloudScope.organization}/${cloudScope.serial}") { cloudContent(cloudScope, query) }
+                    item(key = "wb/${cloudScope.profile}/${cloudScope.organization}/${cloudScope.serial}") { cloudContent(cloudScope, query, selected.isNotEmpty(), renderWb) }
                 } else {
                 item(key = "status") {
                     Column(Modifier.padding(start = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -401,18 +429,20 @@ internal fun ConnectionsContent(
                     scope = scope, query = query, selected = selected,
                     onSelect = { selected = selected + it },
                     onToggle = { selected = if (it in selected) selected - it else selected + it },
+                    wbFavorites = wbVisible.filter { it.item.favorite }, renderWb = renderWb,
                     onAdd = onAdd.takeIf { selected.isEmpty() })
-                if (selected.isEmpty() && savedCloudContent != null) {
-                    wbVisible.groupBy { it.profile to it.scopeKey() }.forEach { (group, rows) ->
+                if (savedCloudContent != null) {
+                    val groupedWb = if (scope.isEmpty()) wbVisible.filterNot { it.item.favorite } else wbVisible
+                    groupedWb.groupBy { it.profile to it.scopeKey() }.forEach { (group, rows) ->
                         item(key = "wb-heading/${group.first}/${group.second}") {
                             val row = rows.first()
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Box(Modifier.weight(1f)) { WbSavedGroupHeader(row, state.profileNames, state.colors) }
-                                GroupAdd(stringResource(R.string.tunnels_add_for, row.item.deviceTitle, profileLabel(row.profile, state.profileNames)),
+                                if (selected.isEmpty()) GroupAdd(stringResource(R.string.tunnels_add_for, row.item.deviceTitle, profileLabel(row.profile, state.profileNames)),
                                     row.profile !in state.wbSavedUnavailableProfiles, "wb_saved_add/${row.profile}/${row.scopeKey()}") { onCloudAdd(row) }
                             }
                         }
-                        items(rows, key = { "wb-saved/${it.profile}/${it.item.key}" }) { savedCloudContent(it) }
+                        items(rows.filterNot { it.item.favorite }, key = { it.selectionKey() }) { renderWb(it, null) }
                     }
                 }
                 }
@@ -620,6 +650,8 @@ internal fun LazyListScope.tunnelRows(
     onSelect: ((String) -> Unit)? = null,
     onToggle: (String) -> Unit = {},
     onAdd: ((DeviceGroup) -> Unit)? = null,
+    wbFavorites: List<WbSavedRow> = emptyList(),
+    renderWb: @Composable (WbSavedRow, String?) -> Unit = { _, _ -> },
 ) {
     val scoped = state.groups.filter { inDeviceScope(scope, it) }
     val groups = if (scope.isNotEmpty()) {
@@ -628,15 +660,27 @@ internal fun LazyListScope.tunnelRows(
         view.groups + (missingFavorites + selectedDevices).distinctBy { it.profile to it.name }
             .filter { device -> view.groups.none { it.profile == device.profile && it.name == device.name } }
     } else view.groups
-    if (view.favorites.isNotEmpty()) {
+    val profiles = state.profileNames.keys.toList()
+    data class Favorite(val device: String, val profile: String, val frp: ru.adsrv.frpjump.connections.FavoriteRow? = null, val wb: WbSavedRow? = null)
+    val favoriteRows = (view.favorites.map { Favorite(it.group.name, it.group.profile, frp = it) } +
+        wbFavorites.map { Favorite(it.item.deviceTitle, it.profile, wb = it) }).sortedWith(
+        compareBy<Favorite> { it.device.lowercase(java.util.Locale.ROOT) }.thenBy { profiles.indexOf(it.profile).let { index -> if (index < 0) Int.MAX_VALUE else index } })
+    if (favoriteRows.isNotEmpty()) {
         item(key = "favorites") { SectionHeading(stringResource(R.string.connections_favorites), stringResource(R.string.connections_favorites_spoken), first = true) }
-        items(view.favorites, key = { it.row.key }) { favorite ->
-            val row = favorite.row
-            val context = LocalContext.current
-            val selectionLabel = listOf(connectionLabel(context, row.connection), favorite.group.name, profileLabel(favorite.group.profile, state.profileNames)).joinToString(" · ")
-            SelectableTunnelRow(selectionLabel, selected.isNotEmpty(), row.key in selected, onToggle = { onToggle(row.key) }) {
-                TunnelCard(row, favorite.group.offline, favorite.group.name + if (state.profileNames.size > 1) " · " + profileLabel(favorite.group.profile, state.profileNames) else "", state, sessions, grants, ui, actions, onForgetAssistant, openRow,
-                    onSelect = onSelect?.let { select -> { select(row.key) } })
+        items(favoriteRows, key = { it.frp?.row?.key ?: it.wb!!.selectionKey() }) { favorite ->
+            val wb = favorite.wb
+            if (wb != null) {
+                val label = wb.item.deviceTitle + if (state.profileNames.size > 1) " · " + profileLabel(wb.profile, state.profileNames) else ""
+                renderWb(wb, label)
+            } else {
+                val frp = checkNotNull(favorite.frp)
+                val row = frp.row
+                val context = LocalContext.current
+                val selectionLabel = listOf(connectionLabel(context, row.connection), frp.group.name, profileLabel(frp.group.profile, state.profileNames)).joinToString(" · ")
+                SelectableTunnelRow(selectionLabel, selected.isNotEmpty(), row.key in selected, onToggle = { onToggle(row.key) }) {
+                    TunnelCard(row, frp.group.offline, frp.group.name + if (state.profileNames.size > 1) " · " + profileLabel(frp.group.profile, state.profileNames) else "", state, sessions, grants, ui, actions, onForgetAssistant, openRow,
+                        onSelect = onSelect?.let { select -> { select(row.key) } })
+                }
             }
         }
     }
@@ -644,7 +688,7 @@ internal fun LazyListScope.tunnelRows(
         item(key = "device/${group.key}") {
             val addLabel = stringResource(R.string.tunnels_add_for, group.name, profileLabel(group.profile, state.profileNames))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f)) { GroupHeader(group, state.colors[group.profile]?.takeIf { state.manyProfiles }, first = index == 0 && view.favorites.isEmpty(), profileName = if (state.profileNames.size > 1) profileLabel(group.profile, state.profileNames) else null) }
+                Box(Modifier.weight(1f)) { GroupHeader(group, state.colors[group.profile]?.takeIf { state.manyProfiles }, first = index == 0 && favoriteRows.isEmpty(), profileName = if (state.profileNames.size > 1) profileLabel(group.profile, state.profileNames) else null) }
                 if (onAdd != null && scoped.any { it.profile == group.profile && it.name == group.name && it.rows.isNotEmpty() }) GroupAdd(addLabel, true, "tunnels_add_${group.key}") { onAdd(group) }
             }
         }
@@ -682,7 +726,7 @@ internal fun TunnelEmpty(addLabel: String, enabled: Boolean = true, onAdd: () ->
 
 /** The heading of the favourites group: the same place and weight as a device's name. */
 @Composable
-private fun SectionHeading(text: String, spoken: String, first: Boolean) {
+internal fun SectionHeading(text: String, spoken: String, first: Boolean) {
     val muted = AppTheme.colors.muted
     Text(
         // The star keeps the muted colour it has on the cards; the words stay in ink.
@@ -729,39 +773,10 @@ private fun TunnelCard(
     openRow: OpenRow,
     onSelect: (() -> Unit)? = null,
 ) {
-    val colors = AppTheme.colors
     val ask = actions.ask?.takeIf { row.saved }
-    val revealed = openRow.name == row.key
-    SwipeReveal(
-        open = revealed,
-        enabled = ask != null,
-        onOpenChange = { now -> openRow.reported(row.key, now) },
-        actionWidth = revealWidth(),
-        action = {
-            RevealButton(
-                stringResource(R.string.terminal_ask_assistant),
-                glyph = { Icon(AssistantGlyph, contentDescription = null, tint = colors.onAccentContainer, modifier = Modifier.size(22.dp)) },
-                modifier = Modifier.testTag("swipe_ask_assistant"),
-            ) {
-                openRow.close()
-                ask?.invoke(row)
-            }
-        },
-        modifier = Modifier.touchesRow(openRow, row.key).testTag("tunnel_card_${row.connection.id}"),
-        startAction = {
-            val remove = row.connection.favorite
-            RevealButton(
-                stringResource(if (remove) R.string.favorite_remove else R.string.favorite_add),
-                glyph = { Text(if (remove) "\u2606" else "\u2605", fontSize = 24.sp, color = colors.onAccentContainer) },
-                modifier = Modifier.testTag("swipe_favorite"),
-            ) {
-                openRow.close()
-                actions.favorite(row)
-            }
-        },
-        startActionWidth = revealWidth(),
-        startEnabled = row.saved,
-    ) {
+    TunnelSwipe(row.key, row.connection.favorite, row.saved, openRow,
+        onFavorite = { actions.favorite(row) }, onAsk = ask?.let { { it(row) } },
+        modifier = Modifier.testTag("tunnel_card_${row.connection.id}")) { revealed ->
         ConnectionCard(
             row = row,
             sshMethod = state.sshMethods[row.key],
@@ -778,6 +793,25 @@ private fun TunnelCard(
             onSelect = onSelect,
         )
     }
+}
+
+/** Shared reveal owner and actions for saved FRP and WB cards. */
+@Composable
+internal fun TunnelSwipe(key: String, favorite: Boolean, saved: Boolean, openRow: OpenRow,
+    onFavorite: () -> Unit, onAsk: (() -> Unit)?, modifier: Modifier = Modifier, content: @Composable (Boolean) -> Unit) {
+    val colors = AppTheme.colors
+    val revealed = openRow.name == key
+    SwipeReveal(open = revealed, enabled = saved && onAsk != null, onOpenChange = { openRow.reported(key, it) },
+        actionWidth = revealWidth(), modifier = Modifier.touchesRow(openRow, key).then(modifier),
+        action = {
+            RevealButton(stringResource(R.string.terminal_ask_assistant),
+                glyph = { Icon(AssistantGlyph, contentDescription = null, tint = colors.onAccentContainer, modifier = Modifier.size(22.dp)) },
+                modifier = Modifier.testTag("swipe_ask_assistant")) { openRow.close(); onAsk?.invoke() }
+        }, startAction = {
+            RevealButton(stringResource(if (favorite) R.string.favorite_remove else R.string.favorite_add),
+                glyph = { Text(if (favorite) "☆" else "★", fontSize = 24.sp, color = colors.onAccentContainer) },
+                modifier = Modifier.testTag("swipe_favorite")) { openRow.close(); onFavorite() }
+        }, startActionWidth = revealWidth(), startEnabled = saved) { content(revealed) }
 }
 
 /** The button behind a card swiped aside; its description names the action (the glyph is drawn, not read). */

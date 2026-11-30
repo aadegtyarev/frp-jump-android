@@ -23,8 +23,10 @@ data class WbSavedTunnel(
     val port: Int? = null,
     val title: String = "",
     val organizationTitle: String = "",
+    val favorite: Boolean = false,
 ) {
     val key: String get() = "$organization/$controller/$serial/${kind.name}/${port ?: 0}"
+    val identityKey: String get() = WireJson.encodeToString(listOf(organization, controller, serial, kind.name, port?.toString().orEmpty(), serviceId.orEmpty()))
     fun valid(): Boolean = organization.matches(Regex("[A-Za-z0-9-]+")) && controller.matches(Regex("[A-Za-z0-9-]+")) && serial.matches(Regex("[A-Za-z0-9-]+")) &&
         deviceTitle.length <= 128 && title.length <= 64 && organizationTitle.length <= 128 && when (kind) {
             WbSavedKind.SSH, WbSavedKind.HOME_UI, WbSavedKind.GRAFANA -> serviceId == null && port == null
@@ -43,10 +45,37 @@ class WbSavedTunnels(private val storage: TextStorage) {
         check(available) { "Saved WB tunnels are unavailable" }
         require(item.valid())
         val old = mutable.value
-        if (old.any { it == item }) return
-        val next = if (old.any { it.key == item.key }) old.map { if (it.key == item.key) item else it } else old + item
+        val previous = old.firstOrNull { it.key == item.key }
+        val saved = when {
+            previous == null -> item
+            previous.identityKey == item.identityKey -> item.copy(favorite = previous.favorite)
+            else -> item.copy(favorite = false)
+        }
+        if (previous == saved) return
+        val next = if (previous != null) old.map { if (it.key == item.key) saved else it } else old + saved
         storage.write(WireJson.encodeToString(next))
         mutable.value = next
+    }
+
+    @Synchronized fun setFavorite(item: WbSavedTunnel, favorite: Boolean) {
+        check(available) { "Saved WB tunnels are unavailable" }
+        val old = mutable.value
+        val current = old.firstOrNull { it.identityKey == item.identityKey } ?: return
+        if (current.favorite == favorite) return
+        val next = old.map { if (it.identityKey == item.identityKey) it.copy(favorite = favorite) else it }
+        storage.write(WireJson.encodeToString(next))
+        mutable.value = next
+    }
+
+    @Synchronized fun toggleFavorite(item: WbSavedTunnel) {
+        val current = mutable.value.firstOrNull { it.identityKey == item.identityKey } ?: return
+        setFavorite(current, !current.favorite)
+    }
+
+    @Synchronized fun removeExact(item: WbSavedTunnel) {
+        check(available) { "Saved WB tunnels are unavailable" }
+        val next = mutable.value.filterNot { it.identityKey == item.identityKey }
+        if (next.size != mutable.value.size) { storage.write(WireJson.encodeToString(next)); mutable.value = next }
     }
 
     @Synchronized fun remove(key: String) {

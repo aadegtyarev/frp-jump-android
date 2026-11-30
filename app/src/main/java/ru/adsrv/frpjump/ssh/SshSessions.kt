@@ -198,6 +198,7 @@ class SshSessions(
         replaceId: Int? = null,
         first: ru.adsrv.frpjump.wbcloud.WbTerminalSession? = null,
         ownerAccess: () -> Boolean = { false },
+        authMethod: SshAuthMethod? = null,
     ): WbTransport {
         val old = replaceId?.let { replaced ->
             checkNotNull(tabs.value.filterIsInstance<WbTransport>().firstOrNull {
@@ -211,7 +212,7 @@ class SshSessions(
         val id = nextId++
         val session = WbTransport(id, target, user, number, ClientForScreen(),
             canCopy = { selected -> clipboardSourceId == id && tabs.value.any { it.id == id && it.terminal.session === selected } },
-            historyRows = env.historyRows(), scope = scope, tabName = old?.tabName?.value, ownerAccess = ownerAccess)
+            historyRows = env.historyRows(), scope = scope, tabName = old?.tabName?.value, ownerAccess = ownerAccess, authMethod = authMethod)
         if (first != null) session.admit(first, onAdmitted)
         drafts.open(session.id)
         if (old == null) update { it + session }

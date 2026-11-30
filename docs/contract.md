@@ -191,6 +191,10 @@ for the exact profile, organization and controller. The handoff stays in memory;
 the browser allows only the validated WB metrics origin, and observed loss of
 profile or organization access closes the view. Grafana uses no local port.
 
+WB SSH cards show the configured SSH port, the WebSocket transport, and the
+state of the exact local terminal connection. An admitted terminal can show its
+username and authentication method. This state describes the terminal session.
+
 The Terminal action returns to an existing tab for the exact controller. It opens
 one tab directly and uses the shared picker when several are available. An open
 tab can still be viewed when inventory reports the controller offline. Creating a
@@ -418,6 +422,9 @@ Quick access to the saved connections of every device.
   The flag is the owner's list order only: the assistant never sees it, it is not part of what the assistant's permissions are bound to,
   and changing it does not end a grant. It goes with its connection (delete, forgetting or removing its profile).
 - The card's "⋮" menu offers "Add to favourites" / «В избранное» or "Remove from favourites" / «Убрать из избранного», and, while the assistant is on, ✦ "Ask the assistant" / «Спросить помощника». A long press starts selection.
+- FRP and WB Cloud use the same local favorite and assistant actions on saved
+  cards. WB favorites belong to the exact saved service. A mixed selection
+  attaches its exact saved targets to the shared chat draft in one action.
 - Swipes on a saved connection's card, as on a Devices row (a swipe reveals a button; nothing runs by the swipe, only the button's tap does,
   and then the card slides back): to the left ✦ "Ask the assistant" opens the shared chat with the exact tunnel in a removable context slot; the draft is unchanged and nothing is sent. This side is absent while the assistant is off. To the
   right ★ "Add to favourites" / "Remove from favourites". One card is open at a time; another opening, a scroll or a pull, Back, a tap on the

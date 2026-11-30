@@ -1799,4 +1799,6 @@
     <string name="wb_saved_unavailable">Сохранённые туннели WB Cloud недоступны.</string>
     <string name="wb_remove_saved">Убрать из списка</string>
     <string name="wb_grafana">Grafana</string>
+    <string name="wb_websocket_transport">WebSocket · порт 443</string>
+    <string name="wb_no_open_sessions">Нет открытых сессий</string>
 </resources>

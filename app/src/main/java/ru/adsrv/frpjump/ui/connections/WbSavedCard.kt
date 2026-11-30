@@ -18,21 +18,26 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import ru.adsrv.frpjump.R
+import ru.adsrv.frpjump.ui.devices.OpenRow
 import ru.adsrv.frpjump.wbcloud.*
+
+data class WbCardUi(val openRow: OpenRow, val onSelect: (() -> Unit)?, val deviceName: String? = null)
 
 /** No network work occurs until Open or Files is explicitly selected. */
 @Composable
 internal fun WbSavedCard(row: WbSavedRow, catalog: WbCatalog?, owner: () -> Boolean,
     onWeb: (WbWebTarget) -> Unit, onTerminal: (WbTerminalTarget) -> Unit, onFiles: (WbTerminalTarget) -> Unit,
-    localOwner: () -> Boolean = owner, liveTerminal: () -> Boolean = { false }, onRemove: suspend (WbSavedTunnel) -> Unit) {
+    localOwner: () -> Boolean = owner, liveTerminal: () -> Boolean = { false }, ui: WbCardUi,
+    terminal: ru.adsrv.frpjump.ssh.WbTransport? = null,
+    onFavorite: () -> Unit, onAsk: (() -> Unit)?, onRemove: suspend (WbSavedTunnel) -> Unit) {
     val fallback = remember { kotlinx.coroutines.flow.MutableStateFlow(WbCatalogView()) }
     val view by (catalog?.view ?: fallback).collectAsStateWithLifecycle()
     val coroutine = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
-    var job by remember(row, catalog) { mutableStateOf<Job?>(null) }
-    var busy by remember(row, catalog) { mutableStateOf(false) }
+    var job by remember(row.profile, row.item.identityKey, catalog) { mutableStateOf<Job?>(null) }
+    var busy by remember(row.profile, row.item.identityKey, catalog) { mutableStateOf(false) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    DisposableEffect(lifecycle, row, catalog) {
+    DisposableEffect(lifecycle, row.profile, row.item.identityKey, catalog) {
         val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) job?.cancel() }
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer); job?.cancel() }
@@ -67,10 +72,15 @@ internal fun WbSavedCard(row: WbSavedRow, catalog: WbCatalog?, owner: () -> Bool
         }
     }
     Column {
-        WbTargetCard(row.item.kind, row.item.title, row.item.port, !busy && catalog != null && (freshAllowed(view) || liveAllowed()), "wb_saved_${row.item.key}", "wb_saved_open_${row.item.key}",
-            onOpen = { open(false) }, onFiles = if (row.item.kind == WbSavedKind.SSH) ({ open(true) }) else null,
-            filesEnabled = !busy && catalog != null && freshAllowed(view),
-            onRemove = { coroutine.launch { try { if (localOwner()) onRemove(row.item) } catch (e: CancellationException) { throw e } catch (_: Exception) { snackbar.showSnackbar(failed) } } })
+        TunnelSwipe(row.selectionKey(), row.item.favorite, true, ui.openRow,
+            onFavorite = onFavorite, onAsk = onAsk) { revealed ->
+            WbTargetCard(row.item.kind, row.item.title, row.item.port, !busy && catalog != null && (freshAllowed(view) || liveAllowed()), "wb_saved_${row.item.key}", "wb_saved_open_${row.item.key}",
+                onOpen = { open(false) }, onFiles = if (row.item.kind == WbSavedKind.SSH) ({ open(true) }) else null,
+                filesEnabled = !busy && catalog != null && freshAllowed(view), favorite = row.item.favorite,
+                deviceName = ui.deviceName, revealed = revealed, onCloseReveal = ui.openRow::close, onSelect = ui.onSelect,
+                onFavorite = onFavorite, onAsk = onAsk, terminal = terminal,
+                onRemove = { coroutine.launch { try { if (localOwner()) onRemove(row.item) } catch (e: CancellationException) { throw e } catch (_: Exception) { snackbar.showSnackbar(failed) } } })
+        }
         if (busy) { CircularProgressIndicator(); TextButton(onClick = { job?.cancel() }) { Text(stringResource(R.string.cancel)) } }
         SnackbarHost(snackbar)
     }
