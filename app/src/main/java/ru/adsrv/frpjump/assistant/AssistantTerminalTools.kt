@@ -38,7 +38,7 @@ internal class AssistantTerminalTabsTool(private val tabs: AssistantTerminalTabs
             val token = tab.reference ?: return@mapNotNull null
             val row = text.lineSequence().firstOrNull { it.endsWith(" | $token") } ?: return@mapNotNull null
             val label = buildString {
-                append("${tab.id} · ${name(tab.user)}@${name(tab.device)}")
+                append((if (tab.wbCloud) "WB Cloud" else tab.id.toString()) + " · ${name(tab.user)}@${name(tab.device)}")
                 tab.name?.let { append(" · ${name(it, TAB_NAME_MAX)}") }
             }
             ToolReference(token, row, label)
@@ -49,7 +49,7 @@ internal class AssistantTerminalTabsTool(private val tabs: AssistantTerminalTabs
     override fun failure(error: Exception) = ToolOutput("Could not list terminal tabs.", ToolOutcome.FAILED)
 
     companion object {
-        const val TABS_DESCRIPTION = "List the owner's open terminal tabs in this app: tab_id, name (when the owner or you set one), profile, device, tunnel, user, tab number, who opened it, state (connected, reconnecting, closed) and, for tmux tabs, the program in the foreground. No arguments. Tab details go to the model."
+        const val TABS_DESCRIPTION = "List the owner's open terminal tabs in this app: tab_id, name (when the owner or you set one), profile, device, tunnel, user, tab number, who opened it, state (connected, reconnecting, closed) and, for tmux tabs, the program in the foreground. WB Cloud entries are local metadata and cannot be used with terminal read, input, rename, wait or close tools. No arguments. Tab details go to the model."
     }
 }
 
@@ -203,11 +203,12 @@ internal fun tabsText(list: List<TerminalTab>, programs: Map<Int, String>, budge
     if (list.isEmpty()) return "No open terminal tabs."
     val lines = list.map { tab ->
         buildString {
-            append("tab_id: ${tab.id}")
+            append(if (tab.wbCloud) "WB Cloud session" else "tab_id: ${tab.id}")
             // Only when set. A name cannot hold the record's separator, and the first occurrence of a key wins on the reading side.
             tab.name?.let { append(" | name: ${name(it, TAB_NAME_MAX)}") }
             append(" | profile: ${name(tab.profile)} (profile_id: ${name(tab.profileId)}) | device: ${name(tab.device)}")
             tab.connection?.let { append(" | tunnel: ${name(it)}") }
+            if (tab.wbCloud) append(" | provider: WB Cloud | terminal tools: unavailable")
             append(" | user: ${name(tab.user)} | tab: ${tab.number} | state: ${tab.state.wire} | tmux: ${if (tab.tmux) "yes" else "no"}")
             // The assistant's own sessions say so, and whether the owner has them as a tab.
             if (tab.openedBy == ru.adsrv.frpjump.ssh.SessionOpener.ASSISTANT) append(" | opened by: you | shown: ${if (tab.shown) "yes" else "no"}")

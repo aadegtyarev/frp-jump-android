@@ -555,6 +555,7 @@ fun AppNav() {
                     profileNames = profilesState.index.profiles.associate { it.id to it.name },
                     onOpenDeviceTunnels = { profile, device -> nav.openDeviceTunnels(profile, device) },
                     onAskAssistant = if (assistantEnabledNow(app)) ({ items -> nav.askAttachments(app, items) }) else null,
+                    canAskTerminal = { tab -> tab !is WbTransport || app.terminalReferenceAllowed(tab, tab.assistantReference) },
                 )
             }
         }
@@ -570,12 +571,15 @@ fun AppNav() {
                 profileColors = profilesState.index.profiles.associate { it.id to it.color },
                 initialId = entry.arguments?.getString("id")?.toIntOrNull() ?: 0,
                 initialReference = entry.arguments?.getString("ref"),
+                referenceAllowed = { tab, ref -> app.terminalReferenceAllowed(tab, ref) },
                 onBack = { nav.popBackStack() },
                 onAskAssistant = if (assistant) ({ session, quote ->
+                    if (session !is WbTransport || app.terminalReferenceAllowed(session, session.assistantReference)) {
                     val name = ru.adsrv.frpjump.ui.connections.profileLabel(session.profile, profilesState.index.profiles.associate { it.id to it.name })
-                    val selectedContext = listOf(ru.adsrv.frpjump.assistant.chat.ChatAttachment("ssh_session", "${ru.adsrv.frpjump.ui.connections.sessionDisplayTitle(session.tabName.value, session.number, app.getString(R.string.terminal))} · $name · ${session.user}@${session.device}:${session.port}".take(256),
-                        profileId = session.profile, device = session.device, port = session.port, user = session.user, sessionId = session.id, reference = session.assistantReference)) + listOfNotNull(quote?.let { ru.adsrv.frpjump.assistant.chat.ChatAttachment("terminal_selection", app.getString(R.string.chat_selected_text), quote = it) })
+                    val selectedContext = listOf(ru.adsrv.frpjump.ui.connections.terminalContext(session, name, app.getString(R.string.terminal))) +
+                        listOfNotNull(quote?.let { ru.adsrv.frpjump.assistant.chat.ChatAttachment("terminal_selection", app.getString(R.string.chat_selected_text), quote = it) })
                     nav.askAttachments(app, selectedContext)
+                    }
                 }) else null,
                 onOpenFiles = { s ->
                     // The file session kept on this tunnel for this login, else a new one.
@@ -728,7 +732,7 @@ fun AppNav() {
                                     opened = terminalChannel(user, auth, ::autoEligible)
                                     kotlinx.coroutines.currentCoroutineContext().ensureActive()
                                     check(autoEligible() && active && nav.currentBackStackEntry === entry)
-                                    tab = app.ssh.openWb(target, user, access = catalog.terminalAccess(target),
+                                    tab = app.ssh.openWb(target, user, access = catalog.terminalAccess(target), ownerAccess = ::eligible,
                                         first = opened, opener = { throw IOException("WB terminal unavailable") })
                                     opened = null
                                     check(eligible() && tab.state.value !is SshState.Ended && nav.currentBackStackEntry === entry)
@@ -831,7 +835,7 @@ fun AppNav() {
                                             })
                                             nav.navigate(Routes.files(id)) { popUpTo(Routes.WB_TERMINAL) { inclusive = true } }
                                         } else {
-                                            val tab = app.ssh.openWb(target, user, replaceId = replaceId, access = access, opener = {
+                                            val tab = app.ssh.openWb(target, user, replaceId = replaceId, access = access, ownerAccess = ::eligible, opener = {
                                                 terminalChannel(user, auth, ::eligible)
                                             }, onFailure = { _, failure ->
                                                 if (failure is WbTerminalSignInFailure && typed == "") wbRefused += target.copy(title = "") to user
@@ -955,11 +959,11 @@ internal fun NavGraphBuilder.assistantRoutes(nav: NavHostController, app: FrpJum
             }
             else nav.navigate(Routes.PROVIDER)
         }, onOpenTerminal = { nav.navigate(Routes.terminal(it)) }, onTerminalReference = { ref ->
-            val session = app.ssh.allNow().firstOrNull {
-                it.assistantReference == ref && it.state.value == SshState.Open &&
-                    !sessionHidden(app.pendingUndo.hidden.value, SessionKind.TERMINAL, it.id, TunnelRef(it.profile, it.device, it.port))
-            }
-            if (session != null && app.ssh.show(session.id) === session) {
+            val session = app.ssh.ownerTabs.value.firstOrNull { it.assistantReference == ref }
+                ?: app.ssh.allNow().firstOrNull { it.assistantReference == ref && it.state.value == SshState.Open &&
+                    !app.lock.locked.value && !sessionHidden(app.pendingUndo.hidden.value, SessionKind.TERMINAL, it.id, TunnelRef(it.profile, it.device, it.port)) }
+                    ?.let { app.ssh.show(it.id) }
+            if (session != null && app.terminalReferenceAllowed(session, ref)) {
                 nav.navigate(Routes.terminalReference(session.id, ref))
             } else {
                 app.notice(app.getString(R.string.terminal_not_open), NoticeKind.WARN)

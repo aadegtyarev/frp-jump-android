@@ -123,6 +123,8 @@ class WbTerminalScreenTest {
         var id by mutableStateOf<Int?>(null)
         var openedUser: String? = null
         var openedPassword: String? = null
+        var asked: ru.adsrv.frpjump.ssh.TerminalTab? = null
+        var quote: String? = "not-called"
         compose.setContent {
             CompositionLocalProvider(
                 LocalContext provides localized,
@@ -142,7 +144,7 @@ class WbTerminalScreenTest {
                             }).id
                         }, hasPasswordToForget = { false }, onForgetPassword = {}))
                     else TerminalScreen(registry, all, snippets, app.pendingUndo, closer, emptyMap(), initialId = current,
-                        onBack = {}, onOpenFiles = {}, rememberLogin = { _, _ -> }, keyLogin = keyLogin, keyLoginTarget = { null })
+                        onBack = {}, onAskAssistant = { tab, text -> asked = tab; quote = text }, onOpenFiles = {}, rememberLogin = { _, _ -> }, keyLogin = keyLogin, keyLoginTarget = { null })
                 }
             }
         }
@@ -157,6 +159,9 @@ class WbTerminalScreenTest {
         assertEquals("synthetic-password", openedPassword)
         compose.onNodeWithContentDescription("root · Controller · 1, " + localized.getString(R.string.terminal_state_open)).assertIsDisplayed()
         capture("wb-terminal-open")
+        compose.onNodeWithContentDescription(localized.getString(R.string.more)).performClick()
+        compose.onNodeWithTag("terminal_ask_assistant").assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(id, asked?.id); assertNull(quote) }
         compose.onNodeWithContentDescription("root · Controller · 1, " + localized.getString(R.string.terminal_state_open)).performClick()
         compose.onNodeWithText(localized.getString(R.string.terminal_close_session)).performClick()
         compose.runOnIdle { app.pendingUndo.commit(PendingUndo.sessionKey(SessionKind.TERMINAL, id!!)) }

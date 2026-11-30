@@ -167,7 +167,8 @@ fun TerminalScreen(
      * Terminal > menu > "Ask the assistant": gets the shown session and its selected text as a bounded quote, or null
      * without a selection. Null here: the assistant is off and the item is not offered.
      */
-    onAskAssistant: ((SshSession, String?) -> Unit)? = null,
+    onAskAssistant: ((TerminalTab, String?) -> Unit)? = null,
+    referenceAllowed: (TerminalTab, String) -> Boolean = { tab, ref -> tab.assistantReference == ref && tab.state.value == SshState.Open },
     /** "Files" for the selected session's device, port and login. */
     onOpenFiles: (SshSession) -> Unit,
     /** Keeps the login typed in the dialog of a long press on "+" for that session's device and port. */
@@ -191,7 +192,7 @@ fun TerminalScreen(
     val list = remember(all, hidden) { all.filterNot { tabHidden(it, hidden) } }
     var referenceAdmitted by remember { mutableStateOf(initialReference == null) }
     if (!referenceAdmitted) {
-        val exact = list.firstOrNull { it.id == initialId && (it as? SshSession)?.assistantReference == initialReference && it.state.value == SshState.Open }
+        val exact = list.firstOrNull { it.id == initialId && referenceAllowed(it, checkNotNull(initialReference)) }
         if (exact == null) {
             val context = LocalContext.current
             LaunchedEffect(initialReference) {
@@ -642,7 +643,7 @@ fun TerminalScreen(
                         IconButton(onClick = {
                             // The selection as it is when the menu is used, not later (the menu's own window can end it).
                             menuSession = selected.terminal.session.takeIf { view.currentSession === it && current.value === selected && selectedNow(selected) && !locked }
-                            menuSelection = if (onAskAssistant != null && selectedFrp != null && menuSession != null) view.selectedTerminalText() else null
+                            menuSelection = if (onAskAssistant != null && menuSession != null) view.selectedTerminalText() else null
                             menuLinks = if (menuSession != null) view.screenLinks(selected) else emptyList()
                             barMenu = true
                         }) {
@@ -673,16 +674,16 @@ fun TerminalScreen(
                                 text = { Text(stringResource(R.string.snippets)) },
                                 onClick = { barMenu = false; managing = true },
                             )
-                            if (onAskAssistant != null && selectedFrp != null) DropdownMenuItem(
+                            if (onAskAssistant != null && (selected !is WbTransport || referenceAllowed(selected, selected.assistantReference))) DropdownMenuItem(
                                 text = { Text(stringResource(R.string.terminal_ask_assistant)) },
                                 modifier = Modifier.testTag("terminal_ask_assistant"),
                                 onClick = {
                                     barMenu = false
-                                    val bound = menuSession === selectedFrp.terminal.session && view.currentSession === menuSession && current.value === selectedFrp && selectedNow(selectedFrp) && !locked
+                                    val bound = menuSession === selected.terminal.session && view.currentSession === menuSession && current.value === selected && selectedNow(selected) && !locked && (selected !is WbTransport || referenceAllowed(selected, selected.assistantReference))
                                     val quote = if (bound) ChatQuote.block(menuSelection, context.getString(R.string.chat_quote_truncated)) else null
                                     menuSelection = null
                                     menuSession = null
-                                    if (bound) onAskAssistant(selectedFrp, quote)
+                                    if (bound) onAskAssistant(selected, quote)
                                 },
                             )
                             // Only while the visible screen has a link, so the menu does not grow for nothing.

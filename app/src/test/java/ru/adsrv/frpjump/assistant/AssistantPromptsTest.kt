@@ -45,7 +45,7 @@ class AssistantPromptsTest {
         "assistant/tools/ssh_command.md" to "b9e62065b9e16ec17f339f1099cf62b489a01c0cbfda775bc6045696acb77c65",
         "assistant/tools/sessions.md" to "723b6df3022c8fa0e8856acd43a2b2a4cf6a5994dfdb7a25c44445e25b9372a3",
         "assistant/tools/terminal_input.md" to "0b43cd40a48c9a0f001db09e7c9b040bf2770550ff126affc87353b4a7128678",
-        "assistant/tools/terminal_tabs.md" to "9dcc0a7e884b631af78c2bab4fd8602964437704e694517320fbfebb60e8d68a",
+        "assistant/tools/terminal_tabs.md" to "b1db82dc0046644b23cf14a6c5646646662b893eb563cdec482b92df92fd5960",
         "assistant/tools/tunnels.md" to "e2a25aa3269072aae7cf0c6aa58f233c202dd75d286123c129ff96143ad13d86",
         "assistant/tools/waits.md" to "a6aec567d738b0467b94610503bbbcc2b4124a91d2df8d72c6795ae664697a24",
         )

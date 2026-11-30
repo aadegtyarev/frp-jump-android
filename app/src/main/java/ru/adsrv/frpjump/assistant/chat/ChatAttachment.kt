@@ -12,17 +12,17 @@ data class ChatAttachment(val kind: String, val label: String, val profileId: St
     val connectionId: String = "", val user: String = "", val sessionId: Int = 0, val sessionKey: String = "", val quote: String = "",
     val reference: String = "", val tunnelKind: String = "", val https: Boolean = false) {
     internal fun identity(): List<Any> = when (kind) {
-        "ssh_session" -> listOf(kind, reference)
+        "ssh_session", "wb_session" -> listOf(kind, reference)
         "saved_ssh_session" -> listOf(kind, profileId, device, port, user, sessionKey)
         else -> listOf(kind, profileId, device, port, connectionId, user, sessionId, sessionKey, quote)
     }
     override fun toString() = "ChatAttachment(kind=$kind)"
-    fun valid(): Boolean = kind in setOf("device", "tunnel", "ssh_session", "saved_ssh_session", "mqtt_session", "terminal_selection") &&
+    fun valid(): Boolean = kind in setOf("device", "tunnel", "ssh_session", "wb_session", "saved_ssh_session", "mqtt_session", "terminal_selection") &&
         label.length <= 256 && profileId.length <= 256 && device.length <= 256 && connectionId.length <= 256 && user.length <= 256 && sessionKey.length <= 512 &&
         quote.length <= ChatQuote.LIMIT && reference.length <= 128 && tunnelKind.length <= 32
     internal fun toolReference(): ToolReference? = reference.takeIf { it.isNotEmpty() }?.let { token ->
         val tunnel = if (kind == "tunnel" && connectionId.isNotEmpty()) TunnelReference(profileId, connectionId, device, port, tunnelKind, https) else null
-        if (tunnel != null || kind in setOf("ssh_session", "saved_ssh_session")) ToolReference(token, label = label, tunnel = tunnel) else null
+        if (tunnel != null || kind in setOf("ssh_session", "wb_session", "saved_ssh_session")) ToolReference(token, label = label, tunnel = tunnel) else null
     }
 }
 

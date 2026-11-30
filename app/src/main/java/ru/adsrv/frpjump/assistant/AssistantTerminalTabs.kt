@@ -55,7 +55,24 @@ internal data class TerminalTab(
     val openedBy: ru.adsrv.frpjump.ssh.SessionOpener = ru.adsrv.frpjump.ssh.SessionOpener.OWNER,
     val shown: Boolean = true,
     val reference: String? = null,
+    val wbCloud: Boolean = false,
 )
+
+/** Owner order, plus assistant records not already represented by a shown FRP tab. */
+internal fun projectOwnerTerminalList(frp: List<TerminalTab>, owners: List<ru.adsrv.frpjump.ssh.TerminalTab>, hidden: Set<String>,
+    profileName: (String) -> String?, canReference: (ru.adsrv.frpjump.ssh.TerminalTab) -> Boolean): List<TerminalTab> {
+    val byId = frp.associateBy { it.id }
+    val shown = owners.mapNotNull { tab ->
+        if (tab is ru.adsrv.frpjump.ssh.WbTransport) {
+            if (sessionHidden(hidden, SessionKind.TERMINAL, tab.id, null) || !tab.allowsOwnerContext()) null
+            else TerminalTab(tab.id, tab.profile, profileName(tab.profile) ?: tab.profile, tab.device, tab.user, tab.number,
+                null, tabState(tab.state.value), false, name = tab.tabName.value?.text,
+                reference = tab.assistantReference.takeIf { canReference(tab) }, wbCloud = true)
+        } else byId[tab.id]
+    }
+    val ids = shown.mapTo(mutableSetOf()) { it.id }
+    return shown + frp.filterNot { it.id in ids }
+}
 
 /**
  * A tab's connection as it was at one moment, without credentials: an opaque handle for the typing tool. What was described to the owner
@@ -220,6 +237,7 @@ class AssistantTerminalTabs internal constructor(
     private val attach: suspend (Int) -> AttachResult = { AttachResult.UNREACHABLE },
     /** Milliseconds on a clock that only moves forward; the age of a program probe. */
     private val clockMs: () -> Long = { System.nanoTime() / 1_000_000 },
+    private val listProjection: (List<TerminalTab>) -> List<TerminalTab> = { it },
 ) {
     /** The program the last `terminal_tabs` probe found in each tab and when (tab id -> program, time). Display only, for the typing card. */
     private val probedPrograms = java.util.concurrent.ConcurrentHashMap<Int, Pair<String, Long>>()
@@ -263,7 +281,7 @@ class AssistantTerminalTabs internal constructor(
         tab.customName ?: ru.adsrv.frpjump.ui.ssh.tabLabel(tab.user, tab.device, tab.port, tab.number)
 
     /** The open tabs in the Sessions list's order. */
-    internal fun list(): List<TerminalTab> = visible().map(::describe)
+    internal fun list(): List<TerminalTab> = listProjection(visible().map(::describe))
 
     /**
      * Renames tab [id] as the owner's Rename… does (the same store, so a tmux tab's name is remembered the same way); [name] is already

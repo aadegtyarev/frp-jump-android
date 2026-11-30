@@ -458,6 +458,11 @@ Quick access to the saved connections of every device.
 
 Sessions lists the owner's open terminal and MQTT sessions and the assistant's own sessions together, without section headings, under their existing ownership and privacy rules. An assistant-owned session retains a visible and accessible ✦ by its terminal icon, including after the owner opens it as a tab. All SSH rows use the same title, user, device and port, profile, and connection-state layout. The ownership marker and the actual session state identify an assistant-owned or detached session. Search matches session names and identifying device, user or profile context using the Devices search normalization. Clearing search leaves the sessions as they were. Empty lists and searches with no matches have distinct feedback. A row opens the existing session and preserves its attach or reconnect behavior. The close action closes one session through the existing Undo owner, without stopping its tunnel.
 
+FRP and open WB Cloud terminal tabs use the same Ask Assistant action in
+Sessions, mixed selection and the Terminal menu. The shared chat draft shows
+the selected context before Send. A link returns to the exact live tab while
+it remains accessible. See the [assistant reference contract](agent-contract.md#text-chat).
+
 Long press starts selection. Select all selects the current filtered list. Closing affects the selected sessions still present and shows one shared upper Undo notice. While selecting, each row exposes one checked selection target instead of its individual actions. Undo restores the same sessions. The notice describes sessions as scheduled to close. When Undo expires, the existing owner commits the closure. An assistant-owned session stays hidden through the close attempt. If opening or closing it fails, target-specific feedback distinguishes unavailable connectivity, SSH setup, unconfirmed termination and local record-save failure where known. The row retains a retry path and a link to that device's Tunnels. The link opens the filtered list. Terminal and MQTT identifiers are typed separately, and a remembered assistant session is not duplicated when it becomes an owner-visible tab.
 
 ### 6. Direct or through the server

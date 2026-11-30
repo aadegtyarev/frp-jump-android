@@ -80,6 +80,8 @@ class SessionsRedesignTest {
     }
     private val root = SupervisorJob().apply { cancel() }
     private val scope = CoroutineScope(root + Dispatchers.Main)
+    private var extraScope: CoroutineScope? = null
+    private var extraConnectRelease: java.util.concurrent.CountDownLatch? = null
     private val app get() = compose.activity.application as FrpJumpApp
     private val notices = Notices({ true }, { false }, { _, _ -> })
     private val pending = PendingUndo(timer = { _, _ -> {} }, run = {}, announce = { counts, undo ->
@@ -119,6 +121,8 @@ class SessionsRedesignTest {
 
     @After fun cleanup() {
         scope.cancel()
+        extraConnectRelease?.countDown()
+        extraScope?.cancel()
         @Suppress("DEPRECATION")
         compose.activity.resources.updateConfiguration(originalConfiguration, compose.activity.resources.displayMetrics)
     }
@@ -132,7 +136,7 @@ class SessionsRedesignTest {
         CompositionLocalProvider(LocalContext provides localized, LocalConfiguration provides config, LocalActivityResultRegistryOwner provides compose.activity) {
             FrpJumpTheme(mode = ThemeMode.DARK) {
                 Box(Modifier.fillMaxSize().background(AppTheme.colors.ground)) {
-                    SessionsScreen(terminals, app.mqtt, pending.hidden, SessionCloser(pending, {}, {}), mapOf("work" to "crimson", "home" to "blue"), { opened = it }, {}, profileNames = mapOf("work" to "Работа", "home" to "Дом"), onAskAssistant = { asked = it; accept }, onSettings = { settingsOpened++ })
+                    SessionsScreen(terminals, app.mqtt, pending.hidden, SessionCloser(pending, {}, {}), mapOf("work" to "crimson", "home" to "blue"), { opened = it }, {}, profileNames = mapOf("work" to "Работа", "home" to "Дом"), onAskAssistant = { asked = it; accept }, canAskTerminal = { it !is ru.adsrv.frpjump.ssh.WbTransport || ru.adsrv.frpjump.ssh.terminalReferenceAllowed(it, it.assistantReference, terminals.ownerTabs.value, pending.hidden.value, false) }, onSettings = { settingsOpened++ })
                     NoticeHost(notices)
                 }
             }
@@ -159,6 +163,101 @@ class SessionsRedesignTest {
             assertEquals(session.profile, asked.single().profileId)
             assertEquals(session.assistantReference, asked.single().reference)
             assertEquals(3, terminals.sessions.value.size)
+        }
+    }
+
+    @Test fun wbOpenEnablesSwipeAndMixedSelection() {
+        lateinit var wb: ru.adsrv.frpjump.ssh.WbTransport
+        lateinit var frpSession: ru.adsrv.frpjump.ssh.SshSession
+        val connectRelease = java.util.concurrent.CountDownLatch(1)
+        extraConnectRelease = connectRelease
+        val ready = kotlinx.coroutines.CompletableDeferred<ru.adsrv.frpjump.wbcloud.WbTerminalSession>()
+        val activeScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+        extraScope = activeScope
+        var allowed = true
+        val target = ru.adsrv.frpjump.wbcloud.WbTerminalTarget("work", "org", "controller", "WB-1", "Boiler")
+        compose.runOnUiThread {
+            terminals.closeAll()
+            val env = SshEnvironment(SshKeyStore(Memory(), box), SshPasswords(Memory(), box), { "synthetic" }, TmuxNames(Memory()),
+                clientFactory = { object : net.schmizz.sshj.SSHClient() {
+                    override fun connect(hostname: String, port: Int) {
+                        connectRelease.await()
+                        throw java.io.IOException("synthetic")
+                    }
+                    override fun disconnect() { connectRelease.countDown() }
+                } })
+            terminals = SshSessions(app, app.notices, env,
+                flowOf(setOf(ru.adsrv.frpjump.ports.profilePortKey("work", "beelink", 22))), activeScope, hidden = pending.hidden)
+            frpSession = terminals.open("work", HostKeyStore(Memory()), "beelink", 22, 9, "user", SshAuth.Key)
+            wb = terminals.openWb(target, "root", opener = { ready.await() }, ownerAccess = { allowed })
+            wb.renameTerminal("Dashboard")
+            assertEquals(ru.adsrv.frpjump.ssh.SshState.Connecting, wb.state.value)
+        }
+        host()
+        val row = "sessions_terminal_${wb.id}"
+        compose.onNodeWithTag("sessions_list").performScrollToNode(hasTestTag(row))
+        compose.onNodeWithTag(row).performTouchInput { swipeLeft() }
+        compose.onNodeWithTag("session_ask_action").assertDoesNotExist()
+        val socket = object : okhttp3.WebSocket {
+            override fun request() = okhttp3.Request.Builder().url("https://synthetic.invalid/ws").build()
+            override fun queueSize() = 0L
+            override fun send(text: String) = true
+            override fun send(bytes: okio.ByteString) = true
+            override fun close(code: Int, reason: String?) = true
+            override fun cancel() = Unit
+        }
+        val connection = ru.adsrv.frpjump.wbcloud.WbTerminalSession().apply {
+            attach(socket)
+            listener.onOpen(socket, okhttp3.Response.Builder().request(socket.request()).protocol(okhttp3.Protocol.HTTP_1_1).code(101).message("synthetic").build())
+        }
+        ready.complete(connection)
+        compose.waitUntil(5_000) { wb.state.value == ru.adsrv.frpjump.ssh.SshState.Open }
+        compose.runOnUiThread {
+            fun admitted(ref: String = wb.assistantReference, hidden: Set<String> = emptySet(), locked: Boolean = false) =
+                ru.adsrv.frpjump.ssh.terminalReferenceAllowed(wb, ref, terminals.ownerTabs.value, hidden, locked)
+            assertTrue(admitted())
+            assertTrue(terminals.ownerTabs.value.any { it === frpSession })
+            val frp = ru.adsrv.frpjump.assistant.TerminalTab(frpSession.id, "work", "Work", "beelink", "user", 1, null, ru.adsrv.frpjump.assistant.TabState.RECONNECTING, false)
+            val detached = frp.copy(id = -1, shown = false)
+            fun projection(hidden: Set<String> = emptySet()) = ru.adsrv.frpjump.assistant.projectOwnerTerminalList(
+                listOf(frp, detached), terminals.ownerTabs.value, hidden, { it },
+                { ru.adsrv.frpjump.ssh.terminalReferenceAllowed(it, it.assistantReference, terminals.ownerTabs.value, hidden, false) })
+            val rows = projection()
+            assertEquals(listOf(frpSession.id, wb.id, -1), rows.map { it.id })
+            assertEquals("Dashboard", rows[1].name)
+            assertEquals(wb.assistantReference, rows[1].reference)
+            assertTrue(rows[1].wbCloud)
+            assertTrue(projection(setOf(PendingUndo.sessionKey(ru.adsrv.frpjump.tunnel.SessionKind.TERMINAL, wb.id))).none { it.wbCloud })
+            assertTrue(!admitted(ref = "[terminal:wrong]"))
+            assertTrue(!admitted(locked = true))
+            assertTrue(!admitted(hidden = setOf(PendingUndo.sessionKey(ru.adsrv.frpjump.tunnel.SessionKind.TERMINAL, wb.id))))
+            allowed = false; assertTrue(!admitted()); allowed = true
+        }
+        compose.onNodeWithTag(row).performTouchInput { swipeLeft() }
+        compose.onNodeWithTag("session_ask_action").assertIsDisplayed()
+        shot("sessions-wb-context")
+        compose.onNodeWithTag("session_ask_action").performClick()
+        compose.runOnIdle {
+            assertEquals("wb_session", asked.single().kind)
+            assertEquals(0, asked.single().sessionId)
+            assertEquals(wb.assistantReference, asked.single().reference)
+            assertTrue(asked.single().label.contains("Dashboard"))
+        }
+        val frpRow = "sessions_terminal_${frpSession.id}"
+        compose.onNodeWithTag("sessions_list").performScrollToNode(hasTestTag(frpRow))
+        compose.onNodeWithTag(frpRow).assertExists()
+        compose.onNodeWithTag("sessions_list").performScrollToNode(hasTestTag(row))
+        compose.onNodeWithTag(row).performTouchInput { longClick() }
+        compose.onNodeWithTag("sessions_select_all").performClick()
+        compose.onNodeWithTag("sessions_ask_selected").performClick()
+        compose.runOnIdle { assertEquals(setOf("ssh_session", "wb_session"), asked.map { it.kind }.toSet()) }
+        compose.runOnUiThread {
+            val old = wb.assistantReference
+            terminals.close(wb.id)
+            assertTrue(!ru.adsrv.frpjump.ssh.terminalReferenceAllowed(wb, old, terminals.ownerTabs.value, emptySet(), false))
+            val replacement = terminals.openWb(target, "root", opener = { kotlinx.coroutines.awaitCancellation() }, ownerAccess = { true })
+            assertTrue(replacement.assistantReference != old)
+            assertTrue(!ru.adsrv.frpjump.ssh.terminalReferenceAllowed(replacement, old, terminals.ownerTabs.value, emptySet(), false))
         }
     }
 

@@ -92,6 +92,11 @@ class FrpJumpApp : Application() {
 
     val sshTargets by lazy { ru.adsrv.frpjump.ssh.SshTargets(profiles.state, pendingUndo.hidden, sshEnv, pendingUndo::hideCount, mqttUser = { profile, connection -> mqttLogins.userOf(profile, connection) }) }
 
+    /** Admission shared by reference issuance and both navigation checks. */
+    internal fun terminalReferenceAllowed(tab: ru.adsrv.frpjump.ssh.TerminalTab, reference: String): Boolean {
+        return ru.adsrv.frpjump.ssh.terminalReferenceAllowed(tab, reference, ssh.ownerTabs.value, pendingUndo.hidden.value, lock.locked.value)
+    }
+
     /** The owner's open terminal tabs for the assistant; the same hidden set as the Sessions list. */
     val assistantTerminalTabs by lazy {
         ru.adsrv.frpjump.assistant.AssistantTerminalTabs(
@@ -99,6 +104,11 @@ class FrpJumpApp : Application() {
             tabs = { ssh.allNow().filter { it.openedBy == ru.adsrv.frpjump.ssh.SessionOpener.OWNER }.map { ru.adsrv.frpjump.assistant.SessionTab(it) } +
                 assistantSessions.handles { id -> ssh.find(id)?.let { ru.adsrv.frpjump.assistant.SessionTab(it) } } },
             hidden = { pendingUndo.hidden.value },
+            listProjection = { frp ->
+                ru.adsrv.frpjump.assistant.projectOwnerTerminalList(frp, ssh.ownerTabs.value, pendingUndo.hidden.value,
+                    profileName = { profiles.state.value.index.find(it)?.name },
+                    canReference = { terminalReferenceAllowed(it, it.assistantReference) })
+            },
             attach = { id -> assistantSessions.attach(id) },
             profileName = { id -> profiles.state.value.index.profiles.singleOrNull { it.id == id }?.name },
             connectionName = { profile, device, port -> savedSshConnection(profile, device, port)?.customName },
