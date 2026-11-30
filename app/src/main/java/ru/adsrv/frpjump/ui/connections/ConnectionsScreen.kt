@@ -140,6 +140,8 @@ fun ConnectionsScreen(
     onAskAssistant: ((ru.adsrv.frpjump.assistant.chat.ChatAttachment) -> Unit)? = null,
     onSettings: () -> Unit,
     cloudContent: (@Composable (WbDeviceScope, String) -> Unit)? = null,
+    savedCloudContent: (@Composable (WbSavedRow) -> Unit)? = null,
+    onCloudAdd: (WbSavedRow) -> Unit = {},
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val sessions by vm.actions.sessions.collectAsStateWithLifecycle(emptyList())
@@ -163,7 +165,7 @@ fun ConnectionsScreen(
     ConnectionsContent(state, sessions, grants, ui, actions, scopeRequest, onScopeConsumed, onlyOn, setOnlyOn,
         onPull = vm::pull, onCloudPull = vm::pullCloud, onDisconnectAll = { done -> vm.actions.disconnectAll(done) },
         onDisconnectSelected = vm.actions::disconnectSelected, onForgetAssistant = vm.actions::forgetAssistant,
-        onAdd = { adding = it }, onSettings = onSettings, cloudContent = cloudContent,
+        onAdd = { adding = it }, onSettings = onSettings, cloudContent = cloudContent, savedCloudContent = savedCloudContent, onCloudAdd = onCloudAdd,
         cloudRefreshing = { scope ->
             val fallback = remember { kotlinx.coroutines.flow.MutableStateFlow(ru.adsrv.frpjump.wbcloud.WbCatalogView()) }
             val view by (vm.cloudCatalog(scope)?.view ?: fallback).collectAsStateWithLifecycle()
@@ -191,6 +193,8 @@ internal fun ConnectionsContent(
     onForgetAssistant: (ConnectionRow) -> Unit, onAdd: (DeviceGroup) -> Unit,
     onSettings: () -> Unit,
     cloudContent: (@Composable (WbDeviceScope, String) -> Unit)? = null,
+    savedCloudContent: (@Composable (WbSavedRow) -> Unit)? = null,
+    onCloudAdd: (WbSavedRow) -> Unit = {},
     onCloudPull: suspend (WbDeviceScope) -> Unit = {},
     cloudRefreshing: @Composable (WbDeviceScope) -> Boolean = { false },
 ) {
@@ -245,6 +249,9 @@ internal fun ConnectionsContent(
     val actionActive = selectedTunnelRefs(actionRows, actionRows.map { it.key }.toSet())
     val count = actionActive.size + if (scope.isEmpty() && query.isBlank()) restoring ?: 0 else 0
     val view = tunnelsView(scoped, onlyOn, query, label)
+    val wbScoped = state.wbSaved.filter { inSavedScope(scope, it) }
+    val wbVisible = if (onlyOn && count > 0) emptyList() else wbScoped.filter { wbSavedMatches(it, query, context) }
+
     // The row swiped open, one at a time; Back closes it first. A finger landing anywhere else, a scroll or a pull closes it too.
     val openRow = remember { OpenRow() }
     BackHandler(enabled = openRow.name != null) { openRow.close() }
@@ -339,6 +346,7 @@ internal fun ConnectionsContent(
                 } else {
                 item(key = "status") {
                     Column(Modifier.padding(start = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (state.wbSavedUnavailable) Text(stringResource(R.string.wb_saved_unavailable), color = colors.error)
                         state.tunnelStates.filterKeys { profile -> scope.isEmpty() || scope.chunked(2).any { it.firstOrNull() == profile } }.forEach { (profile, tunnels) ->
                             tunnels.mismatch?.let { Text("${state.profileNames[profile].orEmpty()}: " + stringResource(R.string.mismatch_banner, it.userText()), color = colors.error) }
                             tunnels.syncError?.let { Text("${state.profileNames[profile].orEmpty()}: " + it.userText(), color = colors.error) }
@@ -358,11 +366,11 @@ internal fun ConnectionsContent(
                         }
                     }
                 }
-                if (state.loaded && all.isEmpty() && scope.isEmpty()) {
+                if (state.loaded && !state.wbSavedUnavailable && all.isEmpty() && state.wbSaved.isEmpty() && scope.isEmpty()) {
                     item(key = "empty") { Text(stringResource(R.string.connections_empty), fontSize = 14.sp, color = colors.muted, modifier = Modifier.padding(4.dp)) }
                 }
                 // A search that finds nothing says so, rather than leave an empty screen.
-                if (all.isNotEmpty() && view.isEmpty) {
+                if ((all.isNotEmpty() || wbScoped.isNotEmpty()) && view.isEmpty && wbVisible.isEmpty()) {
                     item(key = "no-match") {
                         Text(
                             stringResource(R.string.connections_no_match, query.trim()),
@@ -394,11 +402,30 @@ internal fun ConnectionsContent(
                     onSelect = { selected = selected + it },
                     onToggle = { selected = if (it in selected) selected - it else selected + it },
                     onAdd = onAdd.takeIf { selected.isEmpty() })
+                if (selected.isEmpty() && savedCloudContent != null) {
+                    wbVisible.groupBy { it.profile to it.scopeKey() }.forEach { (group, rows) ->
+                        item(key = "wb-heading/${group.first}/${group.second}") {
+                            val row = rows.first()
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.weight(1f)) { WbSavedGroupHeader(row, state.profileNames, state.colors) }
+                                GroupAdd(stringResource(R.string.tunnels_add_for, row.item.deviceTitle, profileLabel(row.profile, state.profileNames)),
+                                    row.profile !in state.wbSavedUnavailableProfiles, "wb_saved_add/${row.profile}/${row.scopeKey()}") { onCloudAdd(row) }
+                            }
+                        }
+                        items(rows, key = { "wb-saved/${it.profile}/${it.item.key}" }) { savedCloudContent(it) }
+                    }
+                }
                 }
             }
         }
     }
-    if (filterOpen) DeviceFilterSheet(state.devices, state.profileNames, scope,
+    if (filterOpen) DeviceFilterSheet(state.devices, state.profileNames, scope, wbDevices = state.wbSaved.distinctBy { it.profile to it.scopeKey() },
+        onWbToggle = { row ->
+            selected = emptySet()
+            val pair = listOf(row.profile, row.scopeKey())
+            val checked = cloudScope == null && scope.chunked(2).any { it == pair }
+            scope = ArrayList(if (cloudScope != null) pair else if (checked) scope.chunked(2).filterNot { it == pair }.flatten() else scope + pair)
+        },
         onToggle = { device ->
             selected = emptySet()
             val checked = scope.isNotEmpty() && inDeviceScope(scope, device)
@@ -410,7 +437,8 @@ internal fun ConnectionsContent(
 /** Device filter uses the same profile/device identity as the list and routing. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun DeviceFilterSheet(devices: List<DeviceGroup>, profileNames: Map<String, String>, scope: List<String>, onToggle: (DeviceGroup) -> Unit, onClear: () -> Unit, onDismiss: () -> Unit) {
+internal fun DeviceFilterSheet(devices: List<DeviceGroup>, profileNames: Map<String, String>, scope: List<String>, onToggle: (DeviceGroup) -> Unit, onClear: () -> Unit, onDismiss: () -> Unit,
+    wbDevices: List<WbSavedRow> = emptyList(), onWbToggle: (WbSavedRow) -> Unit = {}) {
     var query by rememberSaveable { mutableStateOf("") }
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val colors = AppTheme.colors
@@ -420,7 +448,8 @@ internal fun DeviceFilterSheet(devices: List<DeviceGroup>, profileNames: Map<Str
             ru.adsrv.frpjump.devices.searchMatches(device.device?.label, wanted) ||
             ru.adsrv.frpjump.devices.searchMatches(profileNames[device.profile], wanted)
     }.sortedWith(compareBy<DeviceGroup> { profileNames[it.profile].orEmpty() }.thenBy { it.profile }.thenBy { it.name.lowercase(java.util.Locale.ROOT) })
-    val multiProfile = devices.map { it.profile }.distinct().size > 1
+    val wbMatches = wbDevices.filter { row -> listOf(row.item.deviceTitle, row.item.serial, profileNames[row.profile].orEmpty()).any { ru.adsrv.frpjump.devices.searchMatches(it, wanted) } }
+    val multiProfile = (devices.map { it.profile } + wbDevices.map { it.profile }).distinct().size > 1
     AppModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet, containerColor = colors.card) {
         Column(Modifier.fillMaxWidth().heightIn(max = 560.dp).padding(horizontal = 16.dp)) {
             SheetHeader(sheet, onDismiss = onDismiss) {
@@ -450,7 +479,19 @@ internal fun DeviceFilterSheet(devices: List<DeviceGroup>, profileNames: Map<Str
                         }
                     }
                 }
-                if (matches.isEmpty()) item { Text(stringResource(R.string.devices_no_match, query.trim()), color = colors.muted, modifier = Modifier.padding(12.dp)) }
+                wbMatches.forEach { row ->
+                    item(key = "wb-filter/${row.profile}/${row.scopeKey()}") {
+                        val checked = if (wbScope(scope) != null) wbScope(scope)?.let { it.profile == row.profile && it.organization == row.item.organization && it.name == row.item.controller && it.serial == row.item.serial } == true else scope.isNotEmpty() && inSavedScope(scope, row)
+                        val description = listOf(row.item.deviceTitle, row.item.serial, profileLabel(row.profile, profileNames)).joinToString(" · ")
+                        Row(Modifier.fillMaxWidth().testTag("tunnels_filter_wb_${row.profile}/${row.scopeKey()}").heightIn(min = 52.dp).toggleable(value = checked, role = Role.Checkbox, onValueChange = { onWbToggle(row) }).clearAndSetSemantics {
+                            contentDescription = description; role = Role.Checkbox; toggleableState = ToggleableState(checked); onClick { onWbToggle(row); true }
+                        }.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f).padding(vertical = 6.dp)) { Text(row.item.deviceTitle); Text(row.item.serial, color = colors.muted, fontSize = 12.sp) }
+                            Checkbox(checked, onCheckedChange = null)
+                        }
+                    }
+                }
+                if (matches.isEmpty() && wbMatches.isEmpty()) item { Text(stringResource(R.string.devices_no_match, query.trim()), color = colors.muted, modifier = Modifier.padding(12.dp)) }
             }
             Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
                 if (scope.isNotEmpty()) TextButton(onClick = onClear, modifier = Modifier.testTag("tunnels_filter_clear")) { Text(stringResource(R.string.tunnels_picker_clear)) }
@@ -510,9 +551,13 @@ const val TUNNELS_IN_ALL_TAG = "tunnels_in_all"
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun GroupHeader(group: DeviceGroup, profileColor: String?, first: Boolean, profileName: String? = null) {
+private fun GroupHeader(group: DeviceGroup, profileColor: String?, first: Boolean, profileName: String? = null) =
+    SharedGroupHeader(group.name, group.device, profileColor, first, profileName)
+
+@Composable
+internal fun SharedGroupHeader(name: String, device: ru.adsrv.frpjump.devices.DeviceRow?, profileColor: String?, first: Boolean, profileName: String? = null,
+    icon: ru.adsrv.frpjump.devices.DeviceIcon? = device?.icon, showDeviceLabel: Boolean = true) {
     val colors = AppTheme.colors
-    val device = group.device
     val (dot, spoken) = when {
         device == null -> null to null
         !device.online -> colors.offline to stringResource(R.string.device_offline)
@@ -520,7 +565,7 @@ private fun GroupHeader(group: DeviceGroup, profileColor: String?, first: Boolea
         device.stale -> colors.online.copy(alpha = 0.4f) to wasOnline(device)
         else -> colors.online to stringResource(R.string.device_online)
     }
-    val description = listOfNotNull(group.name, profileName, device?.label, spoken, device?.icon?.let { stringResource(it.caption) }).joinToString(", ")
+    val description = listOfNotNull(name, profileName, device?.label?.takeIf { showDeviceLabel }, spoken, icon?.let { stringResource(it.caption) }).joinToString(", ")
     Row(
         Modifier
             .fillMaxWidth()
@@ -540,13 +585,20 @@ private fun GroupHeader(group: DeviceGroup, profileColor: String?, first: Boolea
                     .background(colors.profile(it), RoundedCornerShape(2.dp)),
             )
         }
-        DeviceTile(device?.icon, dot, size = 28.dp, ring = colors.ground)
+        DeviceTile(icon, dot, size = 28.dp, ring = colors.ground)
         FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(0.dp), itemVerticalAlignment = Alignment.CenterVertically) {
-            Text(group.name, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = colors.ink)
+            Text(name, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = colors.ink)
             profileName?.let { Text("· $it", fontSize = 13.sp, color = colors.muted) }
-            device?.label?.takeIf { it.isNotBlank() }?.let { Text("· $it", fontSize = 13.sp, color = colors.muted) }
+            device?.label?.takeIf { showDeviceLabel && it.isNotBlank() }?.let { Text("· $it", fontSize = 13.sp, color = colors.muted) }
         }
     }
+}
+
+@Composable
+private fun WbSavedGroupHeader(row: WbSavedRow, profileNames: Map<String, String>, colors: Map<String, String>) {
+    SharedGroupHeader(row.item.deviceTitle, null, colors[row.profile]?.takeIf { profileNames.size > 1 }, false,
+        profileName = profileLabel(row.profile, profileNames).takeIf { profileNames.size > 1 },
+        icon = ru.adsrv.frpjump.devices.DeviceIcon.WIRENBOARD)
 }
 
 /**
@@ -593,19 +645,12 @@ internal fun LazyListScope.tunnelRows(
             val addLabel = stringResource(R.string.tunnels_add_for, group.name, profileLabel(group.profile, state.profileNames))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) { GroupHeader(group, state.colors[group.profile]?.takeIf { state.manyProfiles }, first = index == 0 && view.favorites.isEmpty(), profileName = if (state.profileNames.size > 1) profileLabel(group.profile, state.profileNames) else null) }
-                if (onAdd != null && scoped.any { it.profile == group.profile && it.name == group.name && it.rows.isNotEmpty() }) TextButton(onClick = { onAdd(group) }, modifier = Modifier.testTag("tunnels_add_${group.key}").semantics { contentDescription = addLabel }) { Text("+") }
+                if (onAdd != null && scoped.any { it.profile == group.profile && it.name == group.name && it.rows.isNotEmpty() }) GroupAdd(addLabel, true, "tunnels_add_${group.key}") { onAdd(group) }
             }
         }
         if (onAdd != null && group.rows.isEmpty() && scoped.none { it.profile == group.profile && it.name == group.name && it.rows.isNotEmpty() }) item(key = "empty/${group.key}") {
             val addLabel = stringResource(R.string.tunnels_add_for, group.name, profileLabel(group.profile, state.profileNames))
-            Column(Modifier.padding(start = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(stringResource(R.string.tunnels_device_empty), color = AppTheme.colors.muted, fontSize = 14.sp)
-                OutlinedButton(onClick = { onAdd(group) }, modifier = Modifier.semantics { contentDescription = addLabel },
-                    shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, AppTheme.colors.outline),
-                    colors = ButtonDefaults.outlinedButtonColors(containerColor = AppTheme.colors.card, contentColor = AppTheme.colors.accent)) {
-                    Text(stringResource(R.string.tunnels_add_button))
-                }
-            }
+            TunnelEmpty(addLabel, onAdd = { onAdd(group) })
         }
         items(group.rows, key = { it.key }) { row ->
             val context = LocalContext.current
@@ -614,6 +659,23 @@ internal fun LazyListScope.tunnelRows(
                 TunnelCard(row, group.offline, null, state, sessions, grants, ui, actions, onForgetAssistant, openRow,
                     onSelect = onSelect?.let { select -> { select(row.key) } })
             }
+        }
+    }
+}
+
+@Composable
+internal fun GroupAdd(description: String, enabled: Boolean, tag: String, onClick: () -> Unit) {
+    TextButton(onClick = onClick, enabled = enabled, modifier = Modifier.testTag(tag).semantics { contentDescription = description }) { Text("+") }
+}
+
+@Composable
+internal fun TunnelEmpty(addLabel: String, enabled: Boolean = true, onAdd: () -> Unit) {
+    Column(Modifier.padding(start = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(stringResource(R.string.tunnels_device_empty), color = AppTheme.colors.muted, fontSize = 14.sp)
+        OutlinedButton(onClick = onAdd, enabled = enabled, modifier = Modifier.testTag("tunnels_empty_add").semantics { contentDescription = addLabel },
+            shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, AppTheme.colors.outline),
+            colors = ButtonDefaults.outlinedButtonColors(containerColor = AppTheme.colors.card, contentColor = AppTheme.colors.accent)) {
+            Text(stringResource(R.string.tunnels_add_button))
         }
     }
 }

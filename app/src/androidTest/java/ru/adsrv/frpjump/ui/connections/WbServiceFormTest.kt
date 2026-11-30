@@ -29,6 +29,8 @@ import ru.adsrv.frpjump.settings.ThemeMode
 import ru.adsrv.frpjump.ui.AppTheme
 import ru.adsrv.frpjump.ui.FrpJumpTheme
 import ru.adsrv.frpjump.wbcloud.WbService
+import ru.adsrv.frpjump.wbcloud.WbSavedKind
+import ru.adsrv.frpjump.wbcloud.WbSavedTunnel
 import java.io.File
 import java.util.Locale
 
@@ -49,28 +51,31 @@ class WbServiceFormTest {
     @Test fun addAndOpenAreDistinctAndFormIsReachable() {
         var editing by mutableStateOf(false)
         var opened = 0
-        var saved: Pair<Int, String>? = null
+        var saved: WbSaveChoice? = null
         val service = WbService("id", 8080, "Panel", "Panel")
         compose.setContent {
             FrpJumpTheme(mode = ThemeMode.DARK) {
                 Box(Modifier.fillMaxSize().background(AppTheme.colors.ground)) {
                     Column(Modifier.verticalScroll(rememberScrollState())) {
-                    WbTunnelsContent(WbDeviceScope("profile", "org", "id", "WB-1"), DeviceRow("id", true, null, false, label = "Boiler", serialNumber = "WB-1"), "",
-                        onWeb = {}, onTerminal = {}, onFiles = {}, services = listOf(service),
-                        onAdd = { editing = true }, onService = { opened++ })
+                    WbScopedContent(WbDeviceScope("profile", "org", "id", "WB-1"), DeviceRow("id", true, null, false, label = "Boiler", serialNumber = "WB-1"), "",
+                        listOf(WbSavedTunnel("org", "id", "WB-1", "Boiler", WbSavedKind.WEB_SERVICE, "id", 8080, "Panel")), true,
+                        onAdd = { editing = true }, savedContent = { row ->
+                            WbTargetCard(row.item.kind, row.item.title, row.item.port, true, "wb_service_8080", "wb_service_open_8080", { opened++ })
+                        })
                     }
                     if (editing) WbServiceSheet("Boiler", listOf(service), false, false, false, true,
-                        onDismiss = { editing = false }, onSave = { port, name -> saved = port to name; editing = false }, onRefresh = {})
+                        onDismiss = { editing = false }, onSave = { choice -> saved = choice; editing = false }, onRefresh = {})
                 }
             }
         }
         compose.onNodeWithTag("wb_service_open_8080").performScrollTo().performClick()
         assertEquals(1, opened)
         compose.onNodeWithTag("wb_add_service").performScrollTo().performClick()
-        compose.onNodeWithTag("wb_service_save").assertIsNotEnabled()
         capture("wb-web-service-form")
+        compose.onNodeWithText(compose.activity.getString(R.string.kind_web)).performClick()
         val fields = compose.onAllNodes(hasSetTextAction())
-        fields[0].performTextInput("80")
+        fields[0].performTextClearance()
+        fields[0].performTextInput("22")
         compose.onNodeWithTag("wb_service_save").assertIsNotEnabled()
         fields[0].performTextClearance()
         fields[0].performTextInput("8081")
@@ -78,9 +83,24 @@ class WbServiceFormTest {
         compose.onNodeWithTag("wb_service_save").performScrollTo().assertIsEnabled()
         capture("wb-web-service-filled")
         compose.onNodeWithTag("wb_service_save").performClick()
-        assertEquals(8081 to "Dashboard", saved)
+        assertEquals(WbSaveChoice.NewWeb(8081, "Dashboard"), saved)
         assertEquals(1, opened)
     }
+    @Test fun existingCloudServiceIsExplicitlyAdopted() {
+        var saved: WbSaveChoice? = null
+        val service = WbService("service", 8080, "Panel", "Panel")
+        compose.setContent {
+            FrpJumpTheme(mode = ThemeMode.DARK) {
+                WbServiceSheet("Boiler", listOf(service), false, false, false, true,
+                    onDismiss = {}, onSave = { saved = it }, onRefresh = {})
+            }
+        }
+        compose.onNodeWithText(compose.activity.getString(R.string.kind_web)).performClick()
+        compose.onNodeWithText("Panel · 8080").performScrollTo().performClick()
+        compose.onNodeWithTag("wb_service_save").performScrollTo().performClick()
+        assertEquals(WbSaveChoice.Existing(service), saved)
+    }
+
     @Test fun frpSheetStartsWithSshAndSavesWithConnectNow() {
         var saved: Connection? = null
         var connectNow = false

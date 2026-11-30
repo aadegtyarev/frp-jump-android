@@ -15,6 +15,7 @@ internal object ProfileFiles {
     const val WB_SESSION = "wb_session.json"
     const val DEVICE_LIST = "device_list.json"
     const val DEVICE_FAVORITES = "device_favorites.json"
+    const val WB_SAVED_TUNNELS = "wb_saved_tunnels.json"
 
     /** The server's last `features` answer, kept beside [DEVICE_LIST]. */
     const val SERVER_FEATURES = "server_features.json"

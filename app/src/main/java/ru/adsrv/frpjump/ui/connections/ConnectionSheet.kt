@@ -331,26 +331,61 @@ private fun ConnectionEditor(
     }
 }
 
-/** WB supplies validation and persistence; the sheet layout is shared with FRP. */
+/** The scoped WB adapter supplies only kinds and operations supported by Cloud. */
+internal sealed interface WbSaveChoice {
+    data object Ssh : WbSaveChoice
+    data object HomeUi : WbSaveChoice
+    data class Existing(val service: ru.adsrv.frpjump.wbcloud.WbService) : WbSaveChoice
+    data class NewWeb(val port: Int, val name: String) : WbSaveChoice
+}
+
 @Composable
 internal fun WbServiceSheet(device: String, services: List<ru.adsrv.frpjump.wbcloud.WbService>, busy: Boolean, uncertain: Boolean, refreshing: Boolean, available: Boolean,
-    onDismiss: () -> Unit, onSave: (Int, String) -> Unit, onRefresh: () -> Unit) {
-    var port by rememberSaveable(device) { mutableStateOf("") }
+    onDismiss: () -> Unit, onSave: (WbSaveChoice) -> Unit, onRefresh: () -> Unit, loadError: Boolean = false,
+    canSave: (WbSaveChoice) -> Boolean = { true }) {
+    var kind by rememberSaveable(device) { mutableStateOf(PortKind.SSH) }
+    var port by rememberSaveable(device) { mutableStateOf("22") }
     var name by rememberSaveable(device) { mutableStateOf("") }
     val number = port.toIntOrNull()
-    val duplicate = number != null && services.any { it.port == number }
-    val valid = number != null && ru.adsrv.frpjump.wbcloud.validWbServicePort(number) && !duplicate && services.size < 20
+    val existing = services.firstOrNull { it.port == number }
+    val choice = when {
+        kind == PortKind.SSH && number == 22 -> WbSaveChoice.Ssh
+        kind == PortKind.WEB && number == 80 -> WbSaveChoice.HomeUi
+        kind == PortKind.WEB && existing != null -> WbSaveChoice.Existing(existing)
+        kind == PortKind.WEB && number != null && ru.adsrv.frpjump.wbcloud.validWbServicePort(number) && services.size < 20 -> WbSaveChoice.NewWeb(number, name.trim())
+        else -> null
+    }
     val colors = AppTheme.colors
     ConnectionEditor(
-        title = stringResource(R.string.wb_new_web_service), device = device, busy = busy, onDismiss = onDismiss,
-        port = port, onPort = { port = it }, portLabel = stringResource(R.string.wb_web_service_port), portEnabled = !busy,
-        portProblem = if (port.isNotEmpty() && !valid) stringResource(if (services.size >= 20) R.string.wb_web_service_limit else if (duplicate) R.string.wb_web_service_taken else R.string.wb_web_service_invalid) else null,
+        title = stringResource(R.string.new_connection), device = device, busy = busy, onDismiss = onDismiss,
+        port = port, onPort = { port = it }, portLabel = stringResource(if (kind == PortKind.SSH) R.string.port_on_device else R.string.wb_web_service_port), portEnabled = !busy && kind == PortKind.WEB,
+        portProblem = if (port.isNotEmpty() && choice == null) stringResource(if (services.size >= 20) R.string.wb_web_service_limit else R.string.wb_web_service_invalid) else null,
         portTag = "wb_service_port", name = name, onName = { name = it }, nameLimit = 64,
         nameLabel = stringResource(R.string.wb_web_service_name), nameEnabled = !busy, nameTag = "wb_service_name",
-        saveEnabled = available && valid && !busy && !uncertain && !refreshing,
-        onSave = { number?.let { onSave(it, name.trim()) } }, saveTag = "wb_service_save",
+        saveEnabled = available && choice != null && canSave(choice) && !busy && !uncertain && !refreshing,
+        onSave = { choice?.let(onSave) }, saveTag = "wb_service_save",
+        beforePort = {
+            Segmented(listOf(PortKind.SSH, PortKind.WEB), kind, label = { kindLabel(it) }, enabled = !busy) {
+                kind = it; port = if (it == PortKind.SSH) "22" else "80"; name = ""
+            }
+        },
+        portExtra = {
+            if (kind == PortKind.WEB && services.isNotEmpty()) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    services.forEach { service ->
+                        PresetChip("${service.displayName} · ${service.port}", selected = number == service.port) {
+                            port = service.port.toString(); name = service.name
+                        }
+                    }
+                }
+            }
+        },
         beforeSave = {
-            if (!available) Text(stringResource(R.string.wb_controller_unavailable), color = colors.error)
+            if (refreshing) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+            if (loadError) {
+                Text(stringResource(R.string.wb_web_services_failed), color = colors.error)
+                TextButton(onClick = onRefresh, enabled = !busy, modifier = Modifier.testTag("wb_service_load_retry")) { Text(stringResource(R.string.wb_retry)) }
+            } else if (!available && !refreshing) Text(stringResource(R.string.wb_controller_unavailable), color = colors.error)
             if (uncertain) {
                 Text(stringResource(R.string.wb_web_service_save_uncertain), color = colors.error)
                 TextButton(onClick = onRefresh, enabled = available && !busy && !refreshing, modifier = Modifier.testTag("wb_service_refresh")) { Text(stringResource(R.string.wb_web_services_refresh)) }

@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
@@ -148,6 +149,7 @@ class TunnelsLayoutVisualTest {
 
     @Test fun cloudScopeUsesSharedHeaderAndKeepsFrpFilter() {
         var onlyOn = true
+        val hasSavedTunnels = mutableStateOf(false)
         val scope = WbDeviceScope("cloud", "organization", "controller", "WB-1")
         val device = DeviceRow("controller", true, null, false, label = "Boiler", serialNumber = "WB-1")
         compose.setContent {
@@ -158,16 +160,56 @@ class TunnelsLayoutVisualTest {
                     ConnectionsContent(ConnectionsUiState(loaded = true), emptyList(), emptyMap(), ui, actions,
                         arrayListOf("wb", scope.profile, scope.organization, scope.name, scope.serial), {},
                         onlyOn, { onlyOn = it }, {}, { it() }, {}, {}, {}, {},
-                        cloudContent = { _, query -> WbTunnelsContent(scope, device, query,
-                            onWeb = {}, onTerminal = {}, onFiles = {}) })
+                        cloudContent = { _, query -> androidx.compose.foundation.layout.Column {
+                            val saved = ru.adsrv.frpjump.wbcloud.WbSavedTunnel(scope.organization, scope.name, scope.serial, "Boiler", ru.adsrv.frpjump.wbcloud.WbSavedKind.SSH)
+                            val web = saved.copy(kind = ru.adsrv.frpjump.wbcloud.WbSavedKind.HOME_UI)
+                            val savedTunnels = if (hasSavedTunnels.value) listOf(saved, web) else emptyList()
+                            WbScopedContent(scope, device, query, savedTunnels, true, {}, { row ->
+                                val ssh = row.item.kind == ru.adsrv.frpjump.wbcloud.WbSavedKind.SSH
+                                WbTargetCard(row.item.kind, row.item.title, row.item.port, true, if (ssh) "wb_ssh_card" else "wb_web_card", if (ssh) "wb_terminal" else "wb_web", {}, if (ssh) ({}) else null)
+                            })
+                        } })
                 }
             }
         }
+        compose.onNodeWithText(compose.activity.getString(ru.adsrv.frpjump.R.string.tunnels_add_button)).assertIsDisplayed()
+        shot("wb-tunnels-empty")
+        compose.runOnIdle { hasSavedTunnels.value = true }
         compose.onNodeWithTag("wb_ssh_card").assertIsDisplayed()
         compose.onNodeWithTag("wb_web_card").assertIsDisplayed()
         shot("wb-tunnels-scoped")
         compose.onNodeWithTag("tunnels_devices_reset").performClick()
         org.junit.Assert.assertTrue(onlyOn)
+    }
+
+    @Test fun savedCloudRowsAppearGloballyAndFilterByExactDevice() {
+        val ssh = ru.adsrv.frpjump.wbcloud.WbSavedTunnel("org", "controller", "WB-1", "Boiler", ru.adsrv.frpjump.wbcloud.WbSavedKind.SSH)
+        val web = ssh.copy(kind = ru.adsrv.frpjump.wbcloud.WbSavedKind.WEB_SERVICE, serviceId = "service", port = 8080, title = "Panel")
+        val rows = listOf(WbSavedRow("cloud", ssh), WbSavedRow("cloud", web))
+        val state = ConnectionsUiState(wbSaved = rows, profileNames = mapOf("cloud" to "WB Cloud"), loaded = true)
+        var adding: WbSavedRow? = null
+        compose.setContent {
+            FrpJumpTheme(mode = ThemeMode.DARK) {
+                val ui = remember { ConnectionUi() }
+                val actions = remember { RowActions({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, { false }, {}, {}) }
+                Box(Modifier.widthIn(max = 400.dp).fillMaxHeight().background(AppTheme.colors.ground)) {
+                    ConnectionsContent(state, emptyList(), emptyMap(), ui, actions, null, {}, false, {}, {}, { it() }, {}, {}, {}, {},
+                        savedCloudContent = { row -> WbTargetCard(row.item.kind, row.item.title, row.item.port, true,
+                            "saved-${row.item.kind}", "saved-open-${row.item.kind}", {}) }, onCloudAdd = { adding = it })
+                }
+            }
+        }
+        compose.onNodeWithTag("saved-SSH").assertIsDisplayed()
+        compose.onNodeWithTag("saved-WEB_SERVICE").assertIsDisplayed()
+        shot("wb-tunnels-global")
+        compose.onNodeWithTag("wb_saved_add/cloud/wb:org:controller:WB-1").performClick()
+        org.junit.Assert.assertEquals("controller", adding?.item?.controller)
+        compose.onNodeWithTag("tunnels_devices_filter").performClick()
+        compose.onNodeWithTag("tunnels_filter_wb_cloud/wb:org:controller:WB-1").performClick()
+        compose.onNodeWithTag("tunnels_filter_done").performClick()
+        compose.onNodeWithTag("saved-SSH").assertIsDisplayed()
+        compose.onNodeWithTag("tunnels_devices_reset").performClick()
+        compose.onNodeWithTag("saved-WEB_SERVICE").assertIsDisplayed()
     }
 
     @Test fun selectedDeviceHasAdjacentFilterAndReset() {

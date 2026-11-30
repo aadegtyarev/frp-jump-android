@@ -1,0 +1,75 @@
+package ru.adsrv.frpjump.ui.connections
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.runtime.*
+import androidx.compose.ui.res.stringResource
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import ru.adsrv.frpjump.R
+import ru.adsrv.frpjump.wbcloud.*
+
+/** No network work occurs until Open or Files is explicitly selected. */
+@Composable
+internal fun WbSavedCard(row: WbSavedRow, catalog: WbCatalog?, owner: () -> Boolean,
+    onWeb: (WbWebTarget) -> Unit, onTerminal: (WbTerminalTarget) -> Unit, onFiles: (WbTerminalTarget) -> Unit,
+    localOwner: () -> Boolean = owner, onRemove: suspend (WbSavedTunnel) -> Unit) {
+    val fallback = remember { kotlinx.coroutines.flow.MutableStateFlow(WbCatalogView()) }
+    val view by (catalog?.view ?: fallback).collectAsStateWithLifecycle()
+    val coroutine = rememberCoroutineScope()
+    val snackbar = remember { SnackbarHostState() }
+    var job by remember(row, catalog) { mutableStateOf<Job?>(null) }
+    var busy by remember(row, catalog) { mutableStateOf(false) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle, row, catalog) {
+        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) job?.cancel() }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer); job?.cancel() }
+    }
+    val scope = WbDeviceScope(row.profile, row.item.organization, row.item.controller, row.item.serial)
+    fun allowed(snapshot: WbCatalogView): Boolean {
+        if (snapshot.reauthentication) return false
+        val known = wbScopedRow(scope, snapshot) ?: return true
+        return known.online && !known.stale && !known.disabled
+    }
+    fun admitted(): Boolean = catalog != null && owner() && allowed(catalog.view.value)
+    val failed = stringResource(R.string.wb_web_failed)
+    val retry = stringResource(R.string.wb_retry)
+    fun open(files: Boolean) {
+        if (catalog == null || busy || !admitted()) return
+        job = coroutine.launch {
+            try {
+                do {
+                    busy = true
+                    val target = try { catalog.openTarget(row.profile, row.item, ::admitted) }
+                    catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+                    busy = false
+                    if (!admitted()) break
+                    when (target) {
+                        is WbOpenedTarget.Web -> { onWeb(target.target); break }
+                        is WbOpenedTarget.Terminal -> { if (files) onFiles(target.target) else onTerminal(target.target); break }
+                        null -> Unit
+                    }
+                } while (snackbar.showSnackbar(failed, retry, withDismissAction = true, duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed)
+            } finally { busy = false }
+        }
+    }
+    Column {
+        WbTargetCard(row.item.kind, row.item.title, row.item.port, !busy && catalog != null && allowed(view), "wb_saved_${row.item.key}", "wb_saved_open_${row.item.key}",
+            onOpen = { open(false) }, onFiles = if (row.item.kind == WbSavedKind.SSH) ({ open(true) }) else null,
+            onRemove = { coroutine.launch { try { if (localOwner()) onRemove(row.item) } catch (e: CancellationException) { throw e } catch (_: Exception) { snackbar.showSnackbar(failed) } } })
+        if (busy) { CircularProgressIndicator(); TextButton(onClick = { job?.cancel() }) { Text(stringResource(R.string.cancel)) } }
+        SnackbarHost(snackbar)
+    }
+}

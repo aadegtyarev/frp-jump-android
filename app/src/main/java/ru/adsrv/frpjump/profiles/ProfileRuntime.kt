@@ -82,6 +82,7 @@ class ProfileRuntime(
 ) {
 
     val session = ProfileSession()
+    val wbSavedTunnels = cloud?.let { ru.adsrv.frpjump.wbcloud.WbSavedTunnels(shared.storageFor(File(dir, ProfileFiles.WB_SAVED_TUNNELS))) }
     val deviceFavorites = ru.adsrv.frpjump.devices.DeviceFavorites(shared.storageFor(File(dir, ProfileFiles.DEVICE_FAVORITES)))
     val hostKeys = HostKeyStore(shared.storageFor(File(dir, ProfileFiles.HOST_KEYS)))
     val sshLogins = SshLoginMemory(shared.storageFor(File(dir, ProfileFiles.SSH_LOGINS)))

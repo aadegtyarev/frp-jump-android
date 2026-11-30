@@ -155,9 +155,15 @@ from the shared projection.
 
 Cloud profiles supply inventory to the shared profile information operation.
 Tapping a controller opens Tunnels filtered to that profile, organization and
-controller. The built-in SSH and Web cards use the shared tunnel card surface.
-SSH offers Terminal and Files. Pull to refresh reloads the selected organization
-through the page containing the controller and cancels when leaving its scope.
+controller. The controller scope and general Tunnels show the same explicitly
+saved entries. An empty scope offers one Add tunnel action. The shared form
+offers SSH, Web, existing configured services, and creation of a new web port.
+SSH offers Terminal and Files. Saved entries are local to the owning profile;
+listing them requires no cloud requests. Removing an entry uses the shared Undo
+notice. It hides the card in both views and keeps the remote service and any
+open session available.
+Pull to refresh reloads the selected organization through the page containing
+the controller and cancels when leaving its scope.
 The Web card requests a HomeUI link from WB Cloud for an online controller.
 The action can be cancelled while connecting and retried on failure.
 The in-app browser opens the selected controller's verified HTTPS origin with
@@ -165,19 +171,17 @@ standard certificate validation. Each cloud account has separate browser storage
 from other accounts and local tunnel pages. The browser clears that account's
 cookies and local DOM storage between openings. The link stays out of
 navigation arguments, browser page memory and share actions. Back returns to
-the controller's Tunnels scope, then Devices returns to the same organization.
+the invoking Tunnels list. The Devices organization remains selected.
 Cloud connections use no local port reservations.
 
-Configured web services from WB Cloud appear alongside built-in SSH and Web.
-The New web tunnel sheet saves the controller's web service port and optional
-name to WB Cloud. An explicit Save validates the exact controller and source
-account before creating a service. A save that cannot be confirmed keeps the
-draft and requires refreshing the cloud list before another attempt. Open
-is a separate action. It checks
-the selected controller and requests a grant for the configured port, without
-creating a service. The browser verifies the dedicated HTTPS origin for that
-controller and port and uses the same account storage and navigation rules
-as HomeUI.
+Saving an existing configured service records its exact ID and port locally.
+Creating a new web service requires an explicit Save and validates the source
+account and controller before creating it at WB Cloud and saving the local entry.
+A save that cannot be confirmed keeps the draft and requires refreshing the
+cloud list before another attempt. Open validates the account, organization,
+controller and any configured service, then requests a grant without creating
+a service. The browser verifies the dedicated HTTPS origin for that controller
+and port and uses the same account storage and navigation rules as HomeUI.
 
 The Terminal action opens the shared sign-in dialog and terminal. FRP and WB Cloud
 use the same tab list, terminal controls, drafts and Sessions screen. Back leaves

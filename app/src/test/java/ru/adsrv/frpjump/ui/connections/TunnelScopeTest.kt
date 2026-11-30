@@ -41,4 +41,16 @@ class TunnelScopeTest {
         val rows = connectionRows("a", connections, TunnelsState(tunnels = listOf(up))) + connectionRows("b", connections, TunnelsState(tunnels = listOf(up)))
         assertEquals(setOf(TunnelRef("a", "router", 22)), selectedTunnelRefs(rows, setOf("a/1", "a/2", "a/3")))
     }
+    @Test fun `saved WB scope and undo keep exact profile and controller`() {
+        val item = ru.adsrv.frpjump.wbcloud.WbSavedTunnel("org", "controller", "WB-1", "Boiler", ru.adsrv.frpjump.wbcloud.WbSavedKind.SSH)
+        val first = WbSavedRow("a", item)
+        val second = WbSavedRow("b", item)
+        val selected = listOf("a", first.scopeKey())
+        assertTrue(inSavedScope(selected, first))
+        assertFalse(inSavedScope(selected, second))
+        val hidden = setOf(wbSavedUndoKey("a", item))
+        assertEquals(listOf(second), visibleWbSaved(listOf(first, second), hidden))
+        assertEquals(listOf(first, second), visibleWbSaved(listOf(first, second), emptySet()))
+    }
+
 }

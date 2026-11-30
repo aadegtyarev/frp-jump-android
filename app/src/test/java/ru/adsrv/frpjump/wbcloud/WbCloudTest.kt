@@ -101,6 +101,37 @@ class WbCloudTest {
         assertFalse(validWbWebUrl("", valid))
     }
 
+    @Test fun savedTargetChecksOrganizationControllerAndServiceWithoutChangingSelection() = runBlocking {
+        var organization = "org"
+        var serviceId = "service"
+        val requests = mutableListOf<Request>()
+        val api = makeApi { request ->
+            requests += request
+            when {
+                request.url.encodedPath == "/api/v1/organizations/" -> 200 to """[{"id":"org","name":"Org"},{"id":"other","name":"Other"}]"""
+                request.url.encodedPath == "/api/v1/controllers/" -> 200 to """{"count":0,"next":null,"results":[]}"""
+                request.url.encodedPath == "/api/v1/controllers/WB-1/" -> 200 to """{"id":"controller","serialNumber":"WB-1","organization":{"id":"$organization"},"isAgentOk":true}"""
+                request.url.encodedPath.endsWith("/services/") -> 200 to """[{"id":"$serviceId","port":8080,"displayName":"Panel"}]"""
+                else -> 500 to "{}"
+            }
+        }
+        val session = WbSession(Memory(), Box(), api).apply { saveInitial(WbIdentity("one", "synthetic@example.invalid"), WbTokens("a", "r")) }
+        val catalog = WbCatalog(session, api)
+        catalog.refresh(); catalog.select(catalog.view.value.organizations!!.last())
+        val item = WbSavedTunnel("org", "controller", "WB-1", "Boiler", WbSavedKind.WEB_SERVICE, "service", 8080, "Panel")
+        val before = catalog.view.value.selected
+        assertTrue(catalog.confirmSaved(item) { true })
+        assertEquals(before, catalog.view.value.selected)
+        serviceId = "recreated"
+        assertFalse(catalog.confirmSaved(item) { true })
+        serviceId = "service"; organization = "other"
+        assertFalse(catalog.confirmSaved(item) { true })
+        assertEquals(before, catalog.view.value.selected)
+        val count = requests.size
+        assertFalse(catalog.confirmSaved(item) { false })
+        assertEquals(count, requests.size)
+    }
+
     @Test fun serviceOriginsRequireExactPortAndDedicatedHost() {
         val kind = WbWebKind.ServicePort(8080)
         assertTrue(validWbWebUrl("WB-001", "https://wb-001-8080.apps.wirenboard.cloud/a", kind))

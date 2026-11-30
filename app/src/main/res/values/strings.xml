@@ -1743,4 +1743,6 @@
     <string name="wb_web_service_save_uncertain">Could not confirm the save. Refresh the service list before trying again.</string>
     <string name="wb_web_services_refresh">Refresh services</string>
     <string name="wb_web_service_limit">This controller has reached the service limit.</string>
+    <string name="wb_saved_unavailable">Saved WB Cloud tunnels are unavailable.</string>
+    <string name="wb_remove_saved">Remove from list</string>
 </resources>

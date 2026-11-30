@@ -39,6 +39,10 @@ data class WbController(val id: String, val serialNumber: String, val descriptio
 @Serializable
 private data class ControllerTunnelAccess(val tunnelRedirectUrl: String? = null)
 @Serializable
+data class WbControllerOrganization(val id: String)
+@Serializable
+data class WbControllerDetail(val id: String, val serialNumber: String, val organization: WbControllerOrganization, val isAgentOk: Boolean)
+@Serializable
 data class WbControllerPage(val count: Int, val next: String? = null, val results: List<WbController>)
 
 @Serializable
@@ -108,6 +112,9 @@ class WbCloudApi internal constructor(
     suspend fun addService(access: String, serial: String, port: Int, name: String): WbService =
         WireJson.decodeFromString(call(authorized(access, "controllers", serial, "services")
             .post(oneShot(WireJson.encodeToString(WbServiceRequest(port, name)).toRequestBody(JSON))).build()))
+
+    suspend fun controller(access: String, serial: String): WbControllerDetail =
+        WireJson.decodeFromString(call(authorized(access, "controllers", serial).get().build()))
 
     suspend fun webUrl(access: String, serial: String, kind: WbWebKind = WbWebKind.HOME_UI): String? = WireJson.decodeFromString<ControllerTunnelAccess>(
         call(authorized(access, "controllers", serial, "tcp-tunnels", kind.service).post(ByteArray(0).toRequestBody(null)).build()),
