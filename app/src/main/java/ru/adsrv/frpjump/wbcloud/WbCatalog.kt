@@ -114,6 +114,21 @@ class WbCatalog(private val session: WbSession, private val api: WbCloudApi) : D
         val selected = _view.value.selected
         if (selected == null) loadOrganizations() else loadPage(selected, 1)
     }
+    /** Reload the selected organization through the page containing the requested controller. */
+    suspend fun refreshController(organization: String, name: String, serial: String, stillCurrent: () -> Boolean) = lock.withLock {
+        val selected = _view.value.selected?.takeIf { it.id == organization } ?: return@withLock
+        if (!stillCurrent()) return@withLock
+        loadPage(selected, 1)
+        while (stillCurrent()) {
+            val current = _view.value
+            if (current.selected?.id != organization || current.reauthentication || current.error != null ||
+                current.controllers.orEmpty().any { it.name == name && it.serialNumber == serial }) return@withLock
+            val page = current.nextPage ?: return@withLock
+            loadPage(selected, page)
+            if (_view.value.nextPage == page) return@withLock
+        }
+    }
+
     override suspend fun pull(): Boolean = refresh(true)
 
     /** An explicit full-profile request loads every organization without changing the selected screen. */

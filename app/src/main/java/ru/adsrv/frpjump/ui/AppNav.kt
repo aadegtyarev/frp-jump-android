@@ -327,28 +327,11 @@ fun AppNav() {
                         nav.openDeviceTunnels(profile, name)
                     },
                     onSettings = { nav.openSettings() },
-                    onCloudWeb = { target ->
-                        if (nav.currentDestination?.route == Routes.DEVICES && app.profiles.state.value.index.current == target.profile) {
-                            wbWebTarget = target; nav.navigate(Routes.WB_WEB)
-                        }
-                    },
-                    onCloudTerminal = { target ->
-                        if (nav.currentDestination?.route == Routes.DEVICES && app.profiles.state.value.index.current == target.profile) {
-                            wbTerminalTarget = target
-                            wbOpeningFiles = false
-                            wbReplaceId = null
-                            wbFromTerminal = false
-                            nav.navigate(Routes.WB_TERMINAL)
-                        }
-                    },
-                    onCloudFiles = { target ->
-                        if (nav.currentDestination?.route == Routes.DEVICES && app.profiles.state.value.index.current == target.profile) {
-                            wbTerminalTarget = target
-                            wbOpeningFiles = true
-                            wbFilesUser = null
-                            wbReplaceId = null
-                            wbFromTerminal = false
-                            nav.navigate(Routes.WB_TERMINAL)
+                    onCloudOpen = { profile, organization, row ->
+                        val serial = row.serialNumber
+                        if (serial != null && nav.currentDestination?.route == Routes.DEVICES && app.profiles.state.value.index.current == profile) {
+                            nav.goToTab(Tab.CONNECTIONS)
+                            nav.requestTunnelScope(arrayListOf("wb", profile, organization, row.name, serial))
                         }
                     },
                     onAskAssistant = if (assistantEnabledNow(app)) ({ profile, device ->
@@ -361,6 +344,7 @@ fun AppNav() {
         }
         composable(Routes.CONNECTIONS) { entry ->
             val scopeRequest by entry.savedStateHandle.getStateFlow<ArrayList<String>?>(TUNNEL_SCOPE, null).collectAsStateWithLifecycle()
+            val profileState by app.profiles.state.collectAsStateWithLifecycle()
             TabFrame(Tab.CONNECTIONS, nav) {
                 ConnectionsScreen(
                     vm = viewModel { ConnectionsViewModel(app) },
@@ -372,6 +356,27 @@ fun AppNav() {
                     onOpenFiles = { nav.navigate(Routes.files(it)) },
                     onOpenMqtt = { nav.navigate(Routes.mqtt(it)) },
                     onAskAssistant = if (assistantEnabledNow(app)) ({ item -> nav.askAttachment(app, item) }) else null,
+                    cloudContent = { selectedCloud, query ->
+                        ru.adsrv.frpjump.ui.connections.WbTunnelsPanel(selectedCloud, app.profiles.runtime(selectedCloud.profile)?.cloud,
+                            profileState.index.current, query,
+                            onWeb = { target ->
+                                if (nav.currentDestination?.route == Routes.CONNECTIONS && app.profiles.state.value.index.current == target.profile) {
+                                    wbWebTarget = target; nav.navigate(Routes.WB_WEB)
+                                }
+                            },
+                            onTerminal = { target ->
+                                if (nav.currentDestination?.route == Routes.CONNECTIONS && app.profiles.state.value.index.current == target.profile) {
+                                    wbTerminalTarget = target; wbOpeningFiles = false; wbReplaceId = null; wbFromTerminal = false
+                                    nav.navigate(Routes.WB_TERMINAL)
+                                }
+                            },
+                            onFiles = { target ->
+                                if (nav.currentDestination?.route == Routes.CONNECTIONS && app.profiles.state.value.index.current == target.profile) {
+                                    wbTerminalTarget = target; wbOpeningFiles = true; wbFilesUser = null; wbReplaceId = null; wbFromTerminal = false
+                                    nav.navigate(Routes.WB_TERMINAL)
+                                }
+                            })
+                    },
                 )
             }
         }

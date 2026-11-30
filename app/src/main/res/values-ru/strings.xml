@@ -1772,6 +1772,7 @@
     <string name="wb_device_count">Устройств: %1$d</string>
     <string name="wb_reauthenticate">Войти снова</string>
     <string name="wb_web_open">Открыть веб-интерфейс</string>
+    <string name="wb_controller_unavailable">Контроллер недоступен.</string>
     <string name="wb_web_failed">Не удалось открыть веб-интерфейс</string>
     <string name="wb_web_update_webview">Обновите Android System WebView, чтобы открыть веб-интерфейс.</string>
     <string name="wb_ssh_probe">Проверить SSH</string>

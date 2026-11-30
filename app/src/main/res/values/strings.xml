@@ -1719,6 +1719,7 @@
     <string name="wb_device_count">Devices: %1$d</string>
     <string name="wb_reauthenticate">Sign in again</string>
     <string name="wb_web_open">Open web interface</string>
+    <string name="wb_controller_unavailable">Controller is unavailable.</string>
     <string name="wb_web_failed">Could not open web interface</string>
     <string name="wb_web_update_webview">Update Android System WebView to open the web interface.</string>
     <string name="wb_ssh_probe">Check SSH</string>

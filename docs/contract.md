@@ -154,16 +154,20 @@ data from expired credentials. Losing access removes the affected catalog
 records from the shared projection.
 
 Cloud profiles supply inventory to the shared profile information operation.
-The Web interface action on an online controller requests a HomeUI link from
-WB Cloud. The action can be cancelled while connecting and retried on failure.
+Tapping a controller opens Tunnels filtered to that profile, organization and
+controller. The built-in SSH and Web cards use the shared tunnel card surface.
+SSH offers Terminal and Files. Pull to refresh reloads the selected organization
+through the page containing the controller and cancels when leaving its scope.
+The Web card requests a HomeUI link from WB Cloud for an online controller.
+The action can be cancelled while connecting and retried on failure.
 The in-app browser opens the selected controller's verified HTTPS origin with
 standard certificate validation. Each cloud account has separate browser storage
 from other accounts and local tunnel pages. The browser clears that account's
 cookies and local DOM storage between openings. The link stays out of
-navigation arguments, browser page memory and share actions. Back returns
-to the same organization. Cloud connections use no local port reservations.
+navigation arguments, browser page memory and share actions. Back returns to
+the controller's Tunnels scope, then Devices returns to the same organization. Cloud connections use no local port reservations.
 
-The Check SSH action opens the cloud provider's controller sign-in form and
+Check SSH in the SSH card's menu opens the cloud provider's controller sign-in form and
 shows whether its WebSSH socket opened and the size of the first nonempty binary message.
 The probe receives only status and message length from the selected controller's
 main frame. It keeps no credentials, terminal contents or session identifiers.
@@ -183,8 +187,8 @@ attempt. The app's FRP SSH key stays in its FRP connection path. WB tabs support
 local text copy and paste. FRP tmux recovery and assistant command targets
 remain capabilities of FRP sessions.
 
-Files opens the shared native file screen from the WB controller's menu or the
-open WB terminal. The independent file visit uses the validated WB gateway's
+Files opens the shared native file screen from the WB controller's SSH card or
+the open WB terminal. The independent file visit uses the validated WB gateway's
 file operations. See the [WB Files contract](files-contract.md#wb-cloud).
 
 ### 2. Switching profiles

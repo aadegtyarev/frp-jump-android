@@ -137,10 +137,8 @@ fun ConnectionCard(
     val name = rowName(row)
     val context = LocalContext.current
     val state = stateOf(row)
-    Surface(
-        color = colors.card,
-        shape = RoundedCornerShape(18.dp),
-        border = if (up) BorderStroke(1.5.dp, colors.accent.copy(alpha = 0.45f)) else BorderStroke(1.dp, colors.divider),
+    ConnectionCardSurface(
+        active = up,
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))
@@ -267,6 +265,15 @@ fun ConnectionCard(
             }
         }
     }
+}
+
+/** The shared card surface for saved FRP and WB Cloud services. */
+@Composable
+internal fun ConnectionCardSurface(active: Boolean, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    val colors = AppTheme.colors
+    Surface(color = colors.card, shape = RoundedCornerShape(18.dp),
+        border = if (active) BorderStroke(1.5.dp, colors.accent.copy(alpha = 0.45f)) else BorderStroke(1.dp, colors.divider),
+        modifier = modifier, content = content)
 }
 
 /** How much a connection that cannot be connected now is faded. */

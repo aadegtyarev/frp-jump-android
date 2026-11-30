@@ -235,6 +235,26 @@ class WbCloudTest {
         try { session.request(api::organizations); fail() } catch (_: WbReauthenticationRequired) { }
         assertTrue(storage.text!!.contains("one"))
     }
+    @Test fun scopedRefreshFindsControllerBeyondFirstPage() = runBlocking {
+        val pages = mutableListOf<String>()
+        val api = makeApi { request ->
+            if (request.url.encodedPath == "/api/v1/organizations/") 200 to """[{"id":"org","name":"Organization"}]"""
+            else {
+                val page = request.url.queryParameter("page").orEmpty(); pages += page
+                if (page == "1") 200 to """{"count":201,"next":"https://ignored.invalid/","results":[{"id":"first","serialNumber":"SN1","isAgentOk":true}]}"""
+                else 200 to """{"count":201,"next":null,"results":[{"id":"second","serialNumber":"SN2","isAgentOk":true}]}"""
+            }
+        }
+        val session = WbSession(Memory(), Box(), api).apply { saveInitial(WbIdentity("one", "synthetic@example.invalid"), WbTokens("a", "r")) }
+        val catalog = WbCatalog(session, api)
+        catalog.refresh(); catalog.select(catalog.view.value.organizations!!.single()); catalog.more()
+        pages.clear()
+        val selected = ru.adsrv.frpjump.ui.connections.WbDeviceScope("profile", "org", "second", "SN2")
+        catalog.refreshController(selected.organization, selected.name, selected.serial) { true }
+        assertEquals(listOf("1", "2"), pages)
+        assertNotNull(ru.adsrv.frpjump.ui.connections.wbScopedRow(selected, catalog.view.value))
+    }
+
     @Test fun mixedProfileOperationRefreshesUnvisitedCloudPagesAndExcludesSecrets() = runBlocking {
         ru.adsrv.frpjump.profiles.SyntheticProfileInformation().use { fixture ->
             var denied = false

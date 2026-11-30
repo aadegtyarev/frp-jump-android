@@ -146,6 +146,30 @@ class TunnelsLayoutVisualTest {
         compose.onNodeWithTag(TUNNELS_SEARCH_FIELD_TAG).assertIsDisplayed()
     }
 
+    @Test fun cloudScopeUsesSharedHeaderAndKeepsFrpFilter() {
+        var onlyOn = true
+        val scope = WbDeviceScope("cloud", "organization", "controller", "WB-1")
+        val device = DeviceRow("controller", true, null, false, label = "Boiler", serialNumber = "WB-1")
+        compose.setContent {
+            FrpJumpTheme(mode = ThemeMode.DARK) {
+                val ui = remember { ConnectionUi() }
+                val actions = remember { RowActions({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, { false }, {}, {}) }
+                Box(Modifier.widthIn(max = 400.dp).fillMaxHeight().background(AppTheme.colors.ground)) {
+                    ConnectionsContent(ConnectionsUiState(loaded = true), emptyList(), emptyMap(), ui, actions,
+                        arrayListOf("wb", scope.profile, scope.organization, scope.name, scope.serial), {},
+                        onlyOn, { onlyOn = it }, {}, { it() }, {}, {}, {}, {},
+                        cloudContent = { _, query -> WbTunnelsContent(scope, device, query,
+                            onWeb = {}, onTerminal = {}, onFiles = {}, onProbe = {}) })
+                }
+            }
+        }
+        compose.onNodeWithTag("wb_ssh_card").assertIsDisplayed()
+        compose.onNodeWithTag("wb_web_card").assertIsDisplayed()
+        shot("wb-tunnels-scoped")
+        compose.onNodeWithTag("tunnels_devices_reset").performClick()
+        org.junit.Assert.assertTrue(onlyOn)
+    }
+
     @Test fun selectedDeviceHasAdjacentFilterAndReset() {
         host(false, emptyDevice = true)
         val picker = compose.onNodeWithTag("tunnels_devices_filter").getBoundsInRoot()
