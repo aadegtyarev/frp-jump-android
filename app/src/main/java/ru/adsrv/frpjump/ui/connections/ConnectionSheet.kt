@@ -26,6 +26,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -35,6 +36,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -125,172 +127,236 @@ fun ConnectionSheet(
         }
     }
 
+    val portProblem = problems.port?.takeIf { tried || it == PortProblem.OUT_OF_RANGE }
+    ConnectionEditor(
+        title = stringResource(if (editing == null) R.string.new_connection else R.string.change_connection),
+        device = device,
+        busy = busy,
+        onDismiss = onDismiss,
+        port = portText,
+        onPort = { typed ->
+            portText = typed
+            parsePort(portText)?.takeIf { !asksForHttps(it) }?.let { https = schemeIsHttps(it, https) }
+        },
+        portLabel = stringResource(R.string.port_on_device),
+        portEnabled = !portLocked,
+        portProblem = when (portProblem) {
+            PortProblem.MISSING -> stringResource(R.string.port_missing)
+            PortProblem.OUT_OF_RANGE -> stringResource(R.string.port_out_of_range)
+            null -> null
+        },
+        portNote = stringResource(R.string.kind_locked).takeIf { portLocked },
+        name = name,
+        onName = { name = it },
+        nameLimit = 40,
+        nameLabel = stringResource(R.string.connection_name),
+        namePlaceholder = stringResource(R.string.connection_name_hint, shownName.ifEmpty { kindWord(kind) }),
+        nameProblem = stringResource(R.string.connection_name_taken).takeIf { problems.nameTaken },
+        saveEnabled = !busy && (!tried || ok),
+        onSave = save,
+        beforePort = {
+            KindSwitch(kind, enabled = !portLocked) { picked ->
+                if (picked != kind) {
+                    // A preset of the old kind (or nothing) gives way to the new kind's first preset.
+                    val wasPreset = portText.isBlank() || PORT_PRESETS[kind].orEmpty().any { it.port.toString() == portText }
+                    if (!portLocked && wasPreset) {
+                        portText = PORT_PRESETS.getValue(picked).first().port.toString()
+                        https = false
+                    }
+                    // A preset's name belongs to the old kind's port; the default name says the new one.
+                    if (isPresetName(name)) name = ""
+                    kind = picked
+                }
+            }
+            problems.protocolClash?.let {
+                Text(
+                    stringResource(if (it == "ssh") R.string.protocol_clash_ssh else R.string.protocol_clash_other),
+                    color = colors.error,
+                    fontSize = 13.sp,
+                )
+            }
+        },
+        portExtra = {
+            if (!portLocked) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    PORT_PRESETS.getValue(kind).forEach { preset ->
+                        val label = preset.name?.let { stringResource(R.string.preset_named, it, preset.port) }
+                            ?: webSchemeLabel(kind, preset.port)?.let { stringResource(R.string.preset_named, it, preset.port) }
+                            ?: preset.port.toString()
+                        PresetChip(label, selected = parsePort(portText) == preset.port) {
+                            portText = preset.port.toString()
+                            name = nameAfterPreset(name, preset)
+                            if (kind == PortKind.WEB) https = preset.port == 443
+                        }
+                    }
+                }
+            }
+        },
+        afterName = {
+            // 80 and 443 say their scheme themselves; other ports may be either.
+            if (kind == PortKind.WEB && asksForHttps(parsePort(portText))) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .toggleable(value = https, role = Role.Switch, onValueChange = { https = it }),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(stringResource(R.string.https), fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                        Text(stringResource(R.string.https_hint), fontSize = 13.sp, color = colors.muted)
+                    }
+                    Switch(checked = https, onCheckedChange = null)
+                }
+            }
+            // Blank is "Auto"; a number pins 127.0.0.1:N to this connection for good.
+            Field(
+                label = stringResource(R.string.local_port),
+                value = localPortText,
+                onValueChange = { typed -> localPortText = typed.filter(Char::isDigit).take(5) },
+                enabled = !portLocked,
+                mono = true,
+                keyboard = KeyboardType.Number,
+                placeholder = stringResource(R.string.local_port_auto),
+                problem = localProblem?.let { localPortProblemText(it) },
+                note = stringResource(if (portLocked) R.string.local_port_locked else R.string.local_port_note),
+            )
+            if (kind == PortKind.SSH) {
+                Field(
+                    label = stringResource(R.string.ssh_user),
+                    value = user,
+                    onValueChange = { user = it.trim().take(64) },
+                    keyboard = KeyboardType.Ascii,
+                    problem = stringResource(R.string.ssh_user_missing).takeIf { problems.userMissing },
+                )
+            }
+            if (kind == PortKind.MQTT && editing != null && onPlugins != null) {
+                PluginsRow(onPlugins)
+            }
+            if (editing == null) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .toggleable(value = connectNow, role = Role.Checkbox, onValueChange = { connectNow = it }),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Checkbox(checked = connectNow, onCheckedChange = null)
+                    Text(stringResource(R.string.connect_now), fontSize = 15.sp)
+                }
+            }
+        },
+        beforeSave = { error?.let { Text(it, color = colors.error, fontSize = 14.sp) } },
+    )
+}
+
+/** One editor layout; adapters provide supported sections and validation. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ConnectionEditor(
+    title: String,
+    device: String,
+    busy: Boolean,
+    onDismiss: () -> Unit,
+    port: String,
+    onPort: (String) -> Unit,
+    portLabel: String,
+    portEnabled: Boolean,
+    portProblem: String? = null,
+    portNote: String? = null,
+    portTag: String = "",
+    name: String,
+    onName: (String) -> Unit,
+    nameLimit: Int,
+    nameLabel: String,
+    nameEnabled: Boolean = true,
+    namePlaceholder: String? = null,
+    nameProblem: String? = null,
+    nameTag: String = "",
+    saveEnabled: Boolean,
+    onSave: () -> Unit,
+    saveTag: String = "",
+    beforePort: @Composable () -> Unit = {},
+    portExtra: @Composable () -> Unit = {},
+    afterName: @Composable () -> Unit = {},
+    beforeSave: @Composable () -> Unit = {},
+) {
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    AppModalBottomSheet(
-        onDismissRequest = { if (!busy) onDismiss() },
-        sheetState = sheet,
-        containerColor = colors.card,
-    ) {
-        // A message posted while the sheet is open shows on it, not under its scrim.
+    val colors = AppTheme.colors
+    AppModalBottomSheet(onDismissRequest = { if (!busy) onDismiss() }, sheetState = sheet, containerColor = colors.card) {
         NoticeLayer {
             Column(
-                Modifier
-                    .verticalScroll(rememberScrollState())
-                    .padding(start = 20.dp, end = 20.dp, bottom = 20.dp)
-                    .navigationBarsPadding()
-                    .imePadding(),
+                Modifier.verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 20.dp)
+                    .navigationBarsPadding().imePadding(),
                 verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
-                // Off while saving, as a swipe or a tap outside is.
                 SheetHeader(sheet, onDismiss, enabled = !busy) {
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            stringResource(if (editing == null) R.string.new_connection else R.string.change_connection),
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
+                        Text(title, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                         Text(stringResource(R.string.connection_to, device), fontSize = 13.sp, color = colors.muted)
                     }
                 }
-                KindSwitch(kind, enabled = !portLocked) { picked ->
-                    if (picked != kind) {
-                        // A preset of the old kind (or nothing) gives way to the new kind's first preset.
-                        val wasPreset = portText.isBlank() || PORT_PRESETS[kind].orEmpty().any { it.port.toString() == portText }
-                        if (!portLocked && wasPreset) {
-                            portText = PORT_PRESETS.getValue(picked).first().port.toString()
-                            https = false
-                        }
-                        // A preset's name belongs to the old kind's port; the default name says the new one.
-                        if (isPresetName(name)) name = ""
-                        kind = picked
-                    }
-                }
-                problems.protocolClash?.let {
-                    Text(
-                        stringResource(if (it == "ssh") R.string.protocol_clash_ssh else R.string.protocol_clash_other),
-                        color = colors.error,
-                        fontSize = 13.sp,
-                    )
-                }
+                beforePort()
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val portProblem = problems.port?.takeIf { tried || it == PortProblem.OUT_OF_RANGE }
                     Field(
-                        label = stringResource(R.string.port_on_device),
-                        value = portText,
-                        onValueChange = { typed ->
-                            portText = typed.filter(Char::isDigit).take(5)
-                            // 80 and 443 set the scheme, so a port typed after them starts from it.
-                            parsePort(portText)?.takeIf { !asksForHttps(it) }?.let { https = schemeIsHttps(it, https) }
-                        },
-                        enabled = !portLocked,
-                        mono = true,
-                        keyboard = KeyboardType.Number,
-                        problem = when (portProblem) {
-                            PortProblem.MISSING -> stringResource(R.string.port_missing)
-                            PortProblem.OUT_OF_RANGE -> stringResource(R.string.port_out_of_range)
-                            null -> null
-                        },
-                        note = stringResource(R.string.kind_locked).takeIf { portLocked },
+                        label = portLabel, value = port, onValueChange = { onPort(it.filter(Char::isDigit).take(5)) },
+                        modifier = if (portTag.isEmpty()) Modifier else Modifier.testTag(portTag), enabled = portEnabled,
+                        mono = true, keyboard = KeyboardType.Number, problem = portProblem, note = portNote,
                     )
-                    if (!portLocked) {
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            PORT_PRESETS.getValue(kind).forEach { preset ->
-                                val label = preset.name?.let { stringResource(R.string.preset_named, it, preset.port) }
-                                    ?: webSchemeLabel(kind, preset.port)?.let { stringResource(R.string.preset_named, it, preset.port) }
-                                    ?: preset.port.toString()
-                                PresetChip(label, selected = parsePort(portText) == preset.port) {
-                                    portText = preset.port.toString()
-                                    name = nameAfterPreset(name, preset)
-                                    if (kind == PortKind.WEB) https = preset.port == 443
-                                }
-                            }
-                        }
-                    }
+                    portExtra()
                 }
                 Field(
-                    label = stringResource(R.string.connection_name),
-                    value = name,
-                    onValueChange = { name = it.take(40) },
-                    placeholder = stringResource(R.string.connection_name_hint, shownName.ifEmpty { kindWord(kind) }),
-                    problem = stringResource(R.string.connection_name_taken).takeIf { problems.nameTaken },
+                    label = nameLabel, value = name, onValueChange = { onName(it.take(nameLimit)) },
+                    modifier = if (nameTag.isEmpty()) Modifier else Modifier.testTag(nameTag), enabled = nameEnabled,
+                    placeholder = namePlaceholder, problem = nameProblem,
                 )
-                // 80 and 443 say their scheme themselves; other ports may be either.
-                if (kind == PortKind.WEB && asksForHttps(parsePort(portText))) {
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .toggleable(value = https, role = Role.Switch, onValueChange = { https = it }),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(stringResource(R.string.https), fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                            Text(stringResource(R.string.https_hint), fontSize = 13.sp, color = colors.muted)
-                        }
-                        Switch(checked = https, onCheckedChange = null)
-                    }
-                }
-                // Blank is "Auto"; a number pins 127.0.0.1:N to this connection for good.
-                Field(
-                    label = stringResource(R.string.local_port),
-                    value = localPortText,
-                    onValueChange = { typed -> localPortText = typed.filter(Char::isDigit).take(5) },
-                    enabled = !portLocked,
-                    mono = true,
-                    keyboard = KeyboardType.Number,
-                    placeholder = stringResource(R.string.local_port_auto),
-                    problem = localProblem?.let { localPortProblemText(it) },
-                    note = stringResource(if (portLocked) R.string.local_port_locked else R.string.local_port_note),
-                )
-                if (kind == PortKind.SSH) {
-                    Field(
-                        label = stringResource(R.string.ssh_user),
-                        value = user,
-                        onValueChange = { user = it.trim().take(64) },
-                        keyboard = KeyboardType.Ascii,
-                        problem = stringResource(R.string.ssh_user_missing).takeIf { problems.userMissing },
-                    )
-                }
-                if (kind == PortKind.MQTT && editing != null && onPlugins != null) {
-                    PluginsRow(onPlugins)
-                }
-                if (editing == null) {
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .toggleable(value = connectNow, role = Role.Checkbox, onValueChange = { connectNow = it }),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Checkbox(checked = connectNow, onCheckedChange = null)
-                        Text(stringResource(R.string.connect_now), fontSize = 15.sp)
-                    }
-                }
+                afterName()
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    error?.let { Text(it, color = colors.error, fontSize = 14.sp) }
+                    beforeSave()
                     Button(
-                        onClick = save,
-                        enabled = !busy && (!tried || ok),
-                        shape = RoundedCornerShape(14.dp),
+                        onClick = onSave, enabled = saveEnabled, shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = colors.accent,
                             disabledContainerColor = if (busy) colors.accent else colors.tile,
-                            disabledContentColor = if (busy) AppTheme.colors.card else colors.muted,
+                            disabledContentColor = if (busy) colors.card else colors.muted,
                         ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp),
+                        modifier = (if (saveTag.isEmpty()) Modifier else Modifier.testTag(saveTag)).fillMaxWidth().height(52.dp),
                     ) {
-                        if (busy) {
-                            CircularProgressIndicator(Modifier.size(22.dp), color = colors.card, strokeWidth = 2.dp)
-                        } else {
-                            Text(stringResource(R.string.save), fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                        }
+                        if (busy) CircularProgressIndicator(Modifier.size(22.dp), color = colors.card, strokeWidth = 2.dp)
+                        else Text(stringResource(R.string.save), fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
         }
     }
+}
+
+/** WB supplies validation and persistence; the sheet layout is shared with FRP. */
+@Composable
+internal fun WbServiceSheet(device: String, services: List<ru.adsrv.frpjump.wbcloud.WbService>, busy: Boolean, uncertain: Boolean, refreshing: Boolean, available: Boolean,
+    onDismiss: () -> Unit, onSave: (Int, String) -> Unit, onRefresh: () -> Unit) {
+    var port by rememberSaveable(device) { mutableStateOf("") }
+    var name by rememberSaveable(device) { mutableStateOf("") }
+    val number = port.toIntOrNull()
+    val duplicate = number != null && services.any { it.port == number }
+    val valid = number != null && ru.adsrv.frpjump.wbcloud.validWbServicePort(number) && !duplicate && services.size < 20
+    val colors = AppTheme.colors
+    ConnectionEditor(
+        title = stringResource(R.string.wb_new_web_service), device = device, busy = busy, onDismiss = onDismiss,
+        port = port, onPort = { port = it }, portLabel = stringResource(R.string.wb_web_service_port), portEnabled = !busy,
+        portProblem = if (port.isNotEmpty() && !valid) stringResource(if (services.size >= 20) R.string.wb_web_service_limit else if (duplicate) R.string.wb_web_service_taken else R.string.wb_web_service_invalid) else null,
+        portTag = "wb_service_port", name = name, onName = { name = it }, nameLimit = 64,
+        nameLabel = stringResource(R.string.wb_web_service_name), nameEnabled = !busy, nameTag = "wb_service_name",
+        saveEnabled = available && valid && !busy && !uncertain && !refreshing,
+        onSave = { number?.let { onSave(it, name.trim()) } }, saveTag = "wb_service_save",
+        beforeSave = {
+            if (!available) Text(stringResource(R.string.wb_controller_unavailable), color = colors.error)
+            if (uncertain) {
+                Text(stringResource(R.string.wb_web_service_save_uncertain), color = colors.error)
+                TextButton(onClick = onRefresh, enabled = available && !busy && !refreshing, modifier = Modifier.testTag("wb_service_refresh")) { Text(stringResource(R.string.wb_web_services_refresh)) }
+            }
+        },
+    )
 }
 
 /** "Plugins ›": the connection's MQTT plugins, saved on their own (not by Save). */
