@@ -52,7 +52,7 @@ class WbServiceFormTest {
                 Box(Modifier.fillMaxSize().background(AppTheme.colors.ground)) {
                     Column(Modifier.verticalScroll(rememberScrollState())) {
                     WbTunnelsContent(WbDeviceScope("profile", "org", "id", "WB-1"), DeviceRow("id", true, null, false, label = "Boiler", serialNumber = "WB-1"), "",
-                        onWeb = {}, onTerminal = {}, onFiles = {}, onProbe = {}, services = listOf(service),
+                        onWeb = {}, onTerminal = {}, onFiles = {}, services = listOf(service),
                         onAdd = { editing = true }, onService = { opened++ })
                     }
                     if (editing) WbServiceSheet("Boiler", listOf(service), false, false, false, true,

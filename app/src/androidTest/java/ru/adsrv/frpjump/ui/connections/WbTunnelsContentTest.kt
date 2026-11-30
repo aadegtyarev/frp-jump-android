@@ -27,8 +27,8 @@ class WbTunnelsContentTest {
             FrpJumpTheme {
                 WbTunnelsContent(WbDeviceScope("profile", "org", "controller", "WB-1"),
                     DeviceRow("controller", true, null, false, label = "Boiler", serialNumber = "WB-1"), query, webLoading = pending,
-                    onWeb = { action = "web" }, onTerminal = { action = "terminal" },
-                    onFiles = { action = "files" }, onProbe = { action = "probe"; pending = true },
+                    onWeb = { action = "web"; pending = true }, onTerminal = { action = "terminal" },
+                    onFiles = { action = "files" },
                     onCancel = { pending = false; action = "cancel" })
             }
         }
@@ -40,9 +40,6 @@ class WbTunnelsContentTest {
         assertEquals("files", action)
         compose.onNodeWithTag("wb_web").performClick()
         assertEquals("web", action)
-        compose.onNodeWithTag("wb_ssh_menu").performClick()
-        compose.onNodeWithText(compose.activity.getString(R.string.wb_ssh_probe)).performClick()
-        assertEquals("probe", action)
         compose.runOnIdle { query = "SSH" }
         compose.onNodeWithText(compose.activity.getString(R.string.cancel)).assertIsDisplayed().performClick()
         assertEquals("cancel", action)

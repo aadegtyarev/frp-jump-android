@@ -159,7 +159,7 @@ class TunnelsLayoutVisualTest {
                         arrayListOf("wb", scope.profile, scope.organization, scope.name, scope.serial), {},
                         onlyOn, { onlyOn = it }, {}, { it() }, {}, {}, {}, {},
                         cloudContent = { _, query -> WbTunnelsContent(scope, device, query,
-                            onWeb = {}, onTerminal = {}, onFiles = {}, onProbe = {}) })
+                            onWeb = {}, onTerminal = {}, onFiles = {}) })
                 }
             }
         }

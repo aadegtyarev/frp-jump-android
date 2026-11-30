@@ -1,10 +1,7 @@
 package ru.adsrv.frpjump.ui.connections
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -112,12 +109,7 @@ internal fun WbTunnelsPanel(scope: WbDeviceScope, catalog: WbCatalog?, routeProf
     }
     val failed = stringResource(R.string.wb_web_failed)
     val retry = stringResource(R.string.wb_retry)
-    val updateWebView = stringResource(R.string.wb_web_update_webview)
     fun web(kind: WbWebKind) {
-        if (kind == WbWebKind.SSH_PROBE && !ru.adsrv.frpjump.ui.web.probeSupported()) {
-            coroutine.launch { snackbar.showSnackbar(updateWebView) }
-            return
-        }
         if (catalog == null || webLoading || eligible() == null || (kind is WbWebKind.ServicePort && services.orEmpty().none { it.port == kind.port })) return
         snackbar.currentSnackbarData?.dismiss()
         webJob = coroutine.launch {
@@ -140,7 +132,7 @@ internal fun WbTunnelsPanel(scope: WbDeviceScope, catalog: WbCatalog?, routeProf
         }
     }
     Column(Modifier.fillMaxWidth().testTag("wb_tunnels"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        WbTunnelsContent(scope, row, query, webLoading, view.loading, { web(WbWebKind.HOME_UI) }, { terminal(false) }, { terminal(true) }, { web(WbWebKind.SSH_PROBE) }, ::cancelWeb,
+        WbTunnelsContent(scope, row, query, webLoading, view.loading, { web(WbWebKind.HOME_UI) }, { terminal(false) }, { terminal(true) }, ::cancelWeb,
             services = if (eligible() != null) services.orEmpty() else emptyList(), onAdd = { editing = true }.takeIf { eligible() != null && services != null && !servicesLoading }, onService = { web(WbWebKind.ServicePort(it.port)) })
         if (servicesLoading) CircularProgressIndicator(Modifier.padding(12.dp).size(20.dp))
         if (servicesError && eligible() != null) TextButton(onClick = ::loadServices) { Text(stringResource(R.string.wb_web_services_failed) + " · " + stringResource(R.string.wb_retry)) }
@@ -153,7 +145,7 @@ internal fun WbTunnelsPanel(scope: WbDeviceScope, catalog: WbCatalog?, routeProf
 
 @Composable
 internal fun WbTunnelsContent(scope: WbDeviceScope, row: DeviceRow?, query: String, webLoading: Boolean = false, loading: Boolean = false,
-    onWeb: () -> Unit, onTerminal: () -> Unit, onFiles: () -> Unit, onProbe: () -> Unit, onCancel: () -> Unit = {},
+    onWeb: () -> Unit, onTerminal: () -> Unit, onFiles: () -> Unit, onCancel: () -> Unit = {},
     services: List<WbService> = emptyList(), onAdd: (() -> Unit)? = null, onService: (WbService) -> Unit = {}) {
     val colors = AppTheme.colors
     val addLabel = stringResource(R.string.wb_new_web_service)
@@ -180,20 +172,10 @@ internal fun WbTunnelsContent(scope: WbDeviceScope, row: DeviceRow?, query: Stri
             modifier = Modifier.semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite })
         if (sshMatches) ConnectionCardSurface(active = false, modifier = Modifier.fillMaxWidth().testTag("wb_ssh_card")) {
             Column(Modifier.padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 2.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.kind_ssh), fontSize = 17.sp, modifier = Modifier.weight(1f))
-                    var menu by remember { mutableStateOf(false) }
-                    Box {
-                        IconButton(onClick = { menu = true }, enabled = enabled, modifier = Modifier.testTag("wb_ssh_menu")) { Icon(Icons.Filled.MoreVert, stringResource(R.string.more)) }
-                        ru.adsrv.frpjump.ui.AppDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                            DropdownMenuItem(text = { Text(stringResource(R.string.wb_ssh_probe)) }, onClick = { menu = false; onProbe() })
-                        }
-                    }
-                }
+                Text(stringResource(R.string.kind_ssh), fontSize = 17.sp)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = onTerminal, enabled = enabled, modifier = Modifier.testTag("wb_terminal")) { Icon(TerminalGlyph, null); Spacer(Modifier.width(8.dp)); Text(stringResource(R.string.terminal)) }
                     IconButton(onClick = onFiles, enabled = enabled, modifier = Modifier.testTag("wb_files")) { Icon(FolderGlyph, stringResource(R.string.files), tint = if (enabled) colors.accent else colors.muted) }
-
                 }
             }
         }
