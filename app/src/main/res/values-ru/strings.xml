@@ -1798,4 +1798,5 @@
     <string name="wb_web_service_limit">Достигнут предел сервисов контроллера.</string>
     <string name="wb_saved_unavailable">Сохранённые туннели WB Cloud недоступны.</string>
     <string name="wb_remove_saved">Убрать из списка</string>
+    <string name="wb_grafana">Grafana</string>
 </resources>

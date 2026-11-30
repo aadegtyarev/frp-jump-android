@@ -143,7 +143,7 @@ private class CertQuestion(val fingerprint: String, val issuedTo: String?, val c
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun WebScreen(profile: String, device: String, localPort: Int, targetPort: Int, https: Boolean, onBack: () -> Unit, cloud: WbWebTarget? = null) {
+fun WebScreen(profile: String, device: String, localPort: Int, targetPort: Int, https: Boolean, onBack: () -> Unit, cloud: WbWebTarget? = null, retryCloud: (() -> Unit)? = null, clearCloudOnDispose: () -> Boolean = { true }) {
     val context = LocalContext.current
     val app = context.applicationContext as FrpJumpApp
     if (cloud != null && !WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
@@ -331,7 +331,7 @@ fun WebScreen(profile: String, device: String, localPort: Int, targetPort: Int, 
             // may only be destroyed.
             (webView.parent as? ViewGroup)?.removeView(webView)
             if (!rendererGone) webView.stopLoading()
-            if (cloudProfile != null) clearCloudData(cloudProfile) {}
+            if (cloudProfile != null && clearCloudOnDispose()) clearCloudData(cloudProfile) {}
             webView.destroy()
         }
     }
@@ -364,6 +364,9 @@ fun WebScreen(profile: String, device: String, localPort: Int, targetPort: Int, 
     }
     val reload: () -> Unit = {
         bounce.cancel()
+        if (cloud?.kind == WbWebKind.GRAFANA) {
+            retryCloud?.invoke()
+        } else {
         val retryCloudStart = cloud != null && cloudError
         cloudError = false
         webView.visibility = View.VISIBLE
@@ -380,6 +383,7 @@ fun WebScreen(profile: String, device: String, localPort: Int, targetPort: Int, 
             generation++
         } else {
             webView.reload()
+        }
         }
     }
     val (fullscreen, setFullscreen) = rememberFullscreen(FullscreenOf.WEB)
@@ -453,7 +457,7 @@ fun WebScreen(profile: String, device: String, localPort: Int, targetPort: Int, 
                                 onClick = {
                                     menu = false
                                     bounce.cancel()
-                                    webView.loadUrl(root)
+                                    if (cloud?.kind == WbWebKind.GRAFANA) reload() else webView.loadUrl(root)
                                 },
                             )
                             if (cloud == null) DropdownMenuItem(

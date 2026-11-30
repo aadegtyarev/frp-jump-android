@@ -132,6 +132,50 @@ class WbCloudTest {
         assertEquals(count, requests.size)
     }
 
+    @Test fun grafanaUsesFreshNonceForExactOfflineControllerAndStrictOrigin() = runBlocking {
+        val requests = mutableListOf<Request>()
+        var nonce = 0
+        var organization = "org"
+        var ready = true
+        var forbidden = false
+        val api = makeApi { request ->
+            requests += request
+            when (request.url.encodedPath) {
+                "/api/v1/organizations/" -> 200 to """[{"id":"org","name":"Org"}]"""
+                "/api/v1/controllers/WB-1/" -> 200 to """{"id":"controller","serialNumber":"WB-1","organization":{"id":"$organization"},"isAgentOk":false}"""
+                "/api/v1/organizations/org/grafana-access/" -> if (forbidden) 403 to "{}" else 200 to """{"isGrafanaReady":$ready}"""
+                "/api/v1/grafana-session-start/" -> 200 to """{"nonce":"secret${++nonce}"}"""
+                else -> 500 to "{}"
+            }
+        }
+        val session = WbSession(Memory(), Box(), api).apply { saveInitial(WbIdentity("one", "synthetic@example.invalid"), WbTokens("a", "r")) }
+        val catalog = WbCatalog(session, api)
+        val item = WbSavedTunnel("org", "controller", "WB-1", "Boiler", WbSavedKind.GRAFANA)
+        val one = (catalog.openTarget("profile", item) { true } as WbOpenedTarget.Web).target
+        val two = (catalog.openTarget("profile", item) { true } as WbOpenedTarget.Web).target
+        assertNotEquals(one.url, two.url)
+        assertTrue(validGrafanaStart("WB-1", one.url))
+        assertFalse(one.toString().contains("secret"))
+        val request = requests.last { it.url.encodedPath == "/api/v1/grafana-session-start/" }
+        assertEquals("POST", request.method)
+        assertTrue(request.body!!.isOneShot())
+        val buffer = okio.Buffer(); request.body!!.writeTo(buffer)
+        assertEquals("""{"org_id":"org"}""", buffer.readUtf8())
+        assertFalse(validGrafanaStart("WB-2", one.url))
+        assertFalse(validGrafanaStart("WB-1", one.url + "&nonce=other"))
+        assertFalse(validWbWebUrl("WB-1", "https://metrics.wirenboard.cloud.evil.invalid/", WbWebKind.GRAFANA))
+        val count = nonce
+        organization = "other"
+        try { catalog.openTarget("profile", item) { true }; fail() } catch (_: Exception) { }
+        organization = "org"; ready = false
+        try { catalog.openTarget("profile", item) { true }; fail() } catch (_: Exception) { }
+        assertEquals(count, nonce)
+        ready = true; forbidden = true
+        try { catalog.openTarget("profile", item) { true }; fail() } catch (_: Exception) { }
+        assertEquals(count, nonce)
+        assertFalse(catalog.view.value.reauthentication)
+    }
+
     @Test fun serviceOriginsRequireExactPortAndDedicatedHost() {
         val kind = WbWebKind.ServicePort(8080)
         assertTrue(validWbWebUrl("WB-001", "https://wb-001-8080.apps.wirenboard.cloud/a", kind))
@@ -148,6 +192,7 @@ class WbCloudTest {
             requests += request
             when {
                 request.url.encodedPath == "/api/v1/organizations/" -> 200 to """[{"id":"org","name":"Org"}]"""
+                request.url.encodedPath == "/api/v1/controllers/WB-1/" -> 200 to """{"id":"controller","serialNumber":"WB-1","organization":{"id":"org"},"isAgentOk":true}"""
                 request.url.encodedPath == "/api/v1/controllers/" -> 200 to """{"count":1,"next":null,"results":[{"id":"controller","serialNumber":"WB-1","isAgentOk":true}]}"""
                 request.method == "GET" && request.url.encodedPath.endsWith("/services/") -> 200 to """[{"id":"s1","port":8080,"name":"Dash","displayName":"Dash"}]"""
                 request.method == "POST" && request.url.encodedPath.endsWith("/services/") -> 201 to """{"id":"s2","port":8081,"name":"New","displayName":"New"}"""
@@ -158,11 +203,11 @@ class WbCloudTest {
         val session = WbSession(Memory(), Box(), api).apply { saveInitial(WbIdentity("one", "synthetic@example.invalid"), WbTokens("a", "r")) }
         val catalog = WbCatalog(session, api)
         catalog.refresh(); catalog.select(catalog.view.value.organizations!!.single())
-        assertEquals(listOf(8080), catalog.services("org", "controller", "WB-1") { true }.map { it.port })
+        assertEquals(listOf(8080), catalog.servicesForTarget(WbSavedTunnel("org", "controller", "WB-1", "Boiler", WbSavedKind.SSH)) { true }.map { it.port })
         val before = requests.size
-        try { catalog.addService("wrong", "controller", "WB-1", 8081, "New") { true }; fail() } catch (_: IllegalStateException) { }
+        try { catalog.addServiceForTarget(WbSavedTunnel("wrong", "controller", "WB-1", "Boiler", WbSavedKind.SSH), 8081, "New") { true }; fail() } catch (_: IllegalStateException) { }
         assertEquals(before, requests.size)
-        val saved = catalog.addService("org", "controller", "WB-1", 8081, "New") { true }
+        val saved = catalog.addServiceForTarget(WbSavedTunnel("org", "controller", "WB-1", "Boiler", WbSavedKind.SSH), 8081, "New") { true }
         assertEquals(8081, saved.port)
         val mutation = requests.single { it.method == "POST" && it.url.encodedPath.endsWith("/services/") }
         assertTrue(mutation.body!!.isOneShot())
@@ -178,6 +223,7 @@ class WbCloudTest {
         val api = makeApi { request ->
             when {
                 request.url.encodedPath == "/api/v1/organizations/" -> 200 to """[{"id":"org","name":"Org"}]"""
+                request.url.encodedPath == "/api/v1/controllers/WB-1/" -> 200 to """{"id":"controller","serialNumber":"WB-1","organization":{"id":"org"},"isAgentOk":true}"""
                 request.url.encodedPath == "/api/v1/controllers/" -> 200 to """{"count":1,"next":null,"results":[{"id":"controller","serialNumber":"WB-1","isAgentOk":true}]}"""
                 request.url.encodedPath.endsWith("/services/") -> {
                     posts += request
@@ -190,7 +236,7 @@ class WbCloudTest {
         val session = WbSession(Memory(), Box(), api).apply { saveInitial(WbIdentity("one", "synthetic@example.invalid"), WbTokens("old", "r")) }
         val catalog = WbCatalog(session, api)
         catalog.refresh(); catalog.select(catalog.view.value.organizations!!.single())
-        assertEquals(8081, catalog.addService("org", "controller", "WB-1", 8081, "") { true }.port)
+        assertEquals(8081, catalog.addServiceForTarget(WbSavedTunnel("org", "controller", "WB-1", "Boiler", WbSavedKind.SSH), 8081, "") { true }.port)
         assertEquals(listOf("Bearer old", "Bearer new"), posts.map { it.header("Authorization") })
         assertTrue(posts.all { it.body!!.isOneShot() })
         assertNotSame(posts[0].body, posts[1].body)
@@ -203,10 +249,10 @@ class WbCloudTest {
         val api = makeApi { request ->
             when {
                 request.url.encodedPath == "/api/v1/organizations/" -> 200 to """[{"id":"org","name":"Org"}]"""
-                request.url.encodedPath == "/api/v1/controllers/" -> {
-                    controllerRequests++
-                    if (controllerRequests > 1) owner = false
-                    200 to """{"count":1,"next":null,"results":[{"id":"controller","serialNumber":"WB-1","isAgentOk":true}]}"""
+                request.url.encodedPath == "/api/v1/controllers/" -> 200 to """{"count":1,"next":null,"results":[{"id":"controller","serialNumber":"WB-1","isAgentOk":true}]}"""
+                request.url.encodedPath == "/api/v1/controllers/WB-1/" -> {
+                    controllerRequests++; owner = false
+                    200 to """{"id":"controller","serialNumber":"WB-1","organization":{"id":"org"},"isAgentOk":true}"""
                 }
                 else -> { posts++; 500 to "{}" }
             }
@@ -214,7 +260,7 @@ class WbCloudTest {
         val session = WbSession(Memory(), Box(), api).apply { saveInitial(WbIdentity("one", "synthetic@example.invalid"), WbTokens("a", "r")) }
         val catalog = WbCatalog(session, api)
         catalog.refresh(); catalog.select(catalog.view.value.organizations!!.single())
-        try { catalog.addService("org", "controller", "WB-1", 8081, "Panel") { owner }; fail() } catch (_: IllegalStateException) { }
+        try { catalog.addServiceForTarget(WbSavedTunnel("org", "controller", "WB-1", "Boiler", WbSavedKind.SSH), 8081, "Panel") { owner }; fail() } catch (_: IllegalStateException) { }
         assertEquals(0, posts)
     }
 
@@ -222,6 +268,7 @@ class WbCloudTest {
         val api = makeApi { request ->
             when (request.url.encodedPath) {
                 "/api/v1/organizations/" -> 200 to """[{"id":"org","name":"Org"}]"""
+                "/api/v1/controllers/WB-1/" -> 200 to """{"id":"controller","serialNumber":"WB-1","organization":{"id":"org"},"isAgentOk":true}"""
                 "/api/v1/controllers/" -> 200 to """{"count":1,"next":null,"results":[{"id":"controller","serialNumber":"WB-1","isAgentOk":true}]}"""
                 else -> 401 to "{}"
             }
@@ -229,7 +276,7 @@ class WbCloudTest {
         val session = WbSession(Memory(), Box(), api).apply { saveInitial(WbIdentity("one", "synthetic@example.invalid"), WbTokens("a", "r")) }
         val catalog = WbCatalog(session, api)
         catalog.refresh(); catalog.select(catalog.view.value.organizations!!.single())
-        try { catalog.services("org", "controller", "WB-1") { true }; fail() }
+        try { catalog.servicesForTarget(WbSavedTunnel("org", "controller", "WB-1", "Boiler", WbSavedKind.SSH)) { true }; fail() }
         catch (_: WbReauthenticationRequired) { assertTrue(catalog.view.value.reauthentication) }
     }
 

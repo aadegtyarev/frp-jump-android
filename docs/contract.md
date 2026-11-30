@@ -183,6 +183,14 @@ controller and any configured service, then requests a grant without creating
 a service. The browser verifies the dedicated HTTPS origin for that controller
 and port and uses the same account storage and navigation rules as HomeUI.
 
+Grafana is offered in the same form when WB Cloud reports that the controller's
+organization has access. It opens historical and current metrics in the shared
+account-isolated browser, with the selected controller passed to Grafana even if
+that controller is offline. Opening and retrying require a fresh session handoff
+for the exact profile, organization and controller. The handoff stays in memory;
+the browser allows only the validated WB metrics origin, and observed loss of
+profile or organization access closes the view. Grafana uses no local port.
+
 The Terminal action opens the shared sign-in dialog and terminal. FRP and WB Cloud
 use the same tab list, terminal controls, drafts and Sessions screen. Back leaves
 open tabs available from Sessions. Explicit close, profile removal and observed

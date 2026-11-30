@@ -13,6 +13,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.runtime.key
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.DisposableEffect
@@ -88,6 +89,8 @@ import ru.adsrv.frpjump.ui.ssh.KeyLoginFlow
 import ru.adsrv.frpjump.ui.ssh.TerminalScreen
 import ru.adsrv.frpjump.ui.web.WebScreen
 import java.io.IOException
+import ru.adsrv.frpjump.wbcloud.openTarget
+import ru.adsrv.frpjump.wbcloud.WbOpenedTarget
 import ru.adsrv.frpjump.wbcloud.openWeb
 import ru.adsrv.frpjump.wbcloud.WbSshLogin
 import ru.adsrv.frpjump.wbcloud.WbTerminalAuth
@@ -434,7 +437,7 @@ fun AppNav() {
                             if (!routeActive.get() || app.profiles.runtime(anchor.profile) !== runtime || !store.available || catalog.view.value.reauthentication) return false
                             if (savedOrigin) return store.items.value.any { it.key == anchor.item.key && ru.adsrv.frpjump.ui.connections.wbSavedUndoKey(anchor.profile, it) !in app.pendingUndo.hidden.value }
                             val target = ru.adsrv.frpjump.ui.connections.WbDeviceScope(anchor.profile, anchor.item.organization, anchor.item.controller, anchor.item.serial)
-                            return ru.adsrv.frpjump.ui.connections.wbScopedRow(target, catalog.view.value)?.let { it.online && !it.stale && !it.disabled } == true
+                            return ru.adsrv.frpjump.ui.connections.wbScopedRow(target, catalog.view.value)?.let { !it.stale && !it.disabled } == true
                         }
                         ru.adsrv.frpjump.ui.connections.WbSavedEditor(anchor.item, catalog, ::owner,
                             onSave = { item ->
@@ -450,7 +453,10 @@ fun AppNav() {
                             }, onDismiss = { wbAdding = null },
                             canSave = { kind, port ->
                                 val candidate = anchor.item.copy(kind = kind, port = port, serviceId = if (kind == ru.adsrv.frpjump.wbcloud.WbSavedKind.WEB_SERVICE) "pending" else null)
-                                ru.adsrv.frpjump.ui.connections.wbSavedUndoKey(anchor.profile, candidate) !in app.pendingUndo.hidden.value
+                                val scope = ru.adsrv.frpjump.ui.connections.WbDeviceScope(anchor.profile, anchor.item.organization, anchor.item.controller, anchor.item.serial)
+                                val known = ru.adsrv.frpjump.ui.connections.wbScopedRow(scope, catalog.view.value)
+                                (kind == ru.adsrv.frpjump.wbcloud.WbSavedKind.GRAFANA || known == null || known.online && !known.stale && !known.disabled) &&
+                                    ru.adsrv.frpjump.ui.connections.wbSavedUndoKey(anchor.profile, candidate) !in app.pendingUndo.hidden.value
                             })
                     }
                 }
@@ -677,12 +683,57 @@ fun AppNav() {
                 }
             }
         }
-        composable(Routes.WB_WEB) {
+        composable(Routes.WB_WEB) { entry ->
             val target = wbWebTarget
             if (target == null) LaunchedEffect(Unit) { nav.popBackStack() }
             else {
-                DisposableEffect(target) { onDispose { if (wbWebTarget === target) wbWebTarget = null } }
-                WebScreen(target.profile, target.serial, 0, 443, true, onBack = { nav.popBackStack() }, cloud = target)
+                val coroutine = rememberCoroutineScope()
+                val profileState by app.profiles.state.collectAsStateWithLifecycle()
+                val openedRuntime = remember(entry) { app.profiles.runtime(target.profile) }
+                val catalogView = openedRuntime?.cloud?.view
+                val fallbackView = remember { kotlinx.coroutines.flow.MutableStateFlow(ru.adsrv.frpjump.wbcloud.WbCatalogView()) }
+                val cloudView by (catalogView ?: fallbackView).collectAsStateWithLifecycle()
+                val item = target.savedItem
+                val accessLost = target.kind == WbWebKind.GRAFANA && (openedRuntime == null ||
+                    profileState.runtimes[target.profile] !== openedRuntime || cloudView.reauthentication ||
+                    item == null || cloudView.organizations.orEmpty().none { it.id == item.organization })
+                val currentEntry by nav.currentBackStackEntryAsState()
+                LaunchedEffect(accessLost, currentEntry) {
+                    if (accessLost && currentEntry === entry) nav.popBackStack()
+                }
+                val latestTarget by androidx.compose.runtime.rememberUpdatedState(target)
+                var retryJob by remember(entry) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+                val active = remember(entry) { java.util.concurrent.atomic.AtomicBoolean(entry.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) }
+                DisposableEffect(entry) {
+                    val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+                        if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) active.set(true)
+                        if (event == androidx.lifecycle.Lifecycle.Event.ON_PAUSE) { active.set(false); retryJob?.cancel() }
+                    }
+                    entry.lifecycle.addObserver(observer)
+                    onDispose { active.set(false); retryJob?.cancel(); entry.lifecycle.removeObserver(observer); if (wbWebTarget === latestTarget) wbWebTarget = null }
+                }
+                val retry: () -> Unit = retry@{
+                    val item = target.savedItem ?: return@retry
+                    val runtime = app.profiles.runtime(target.profile) ?: return@retry
+                    val catalog = runtime.cloud ?: return@retry
+                    val store = runtime.wbSavedTunnels ?: return@retry
+                    if (retryJob?.isActive == true) return@retry
+                    fun owner(): Boolean = active.get() && wbWebTarget === target &&
+                        app.profiles.runtime(target.profile) === runtime && !catalog.view.value.reauthentication &&
+                        item in store.items.value && ru.adsrv.frpjump.ui.connections.wbSavedUndoKey(target.profile, item) !in app.pendingUndo.hidden.value
+                    if (!owner()) return@retry
+                    retryJob = coroutine.launch {
+                        try {
+                            val result = catalog.openTarget(target.profile, item, ::owner)
+                            if (owner() && result is WbOpenedTarget.Web) wbWebTarget = result.target
+                        } catch (e: CancellationException) { throw e }
+                        catch (_: Exception) { if (owner()) app.notice(app.getString(R.string.wb_web_failed), NoticeKind.WARN) }
+                    }
+                }
+                if (!accessLost) key(target) {
+                    WebScreen(target.profile, target.serial, 0, 443, true, onBack = { nav.popBackStack() }, cloud = target, retryCloud = retry,
+                        clearCloudOnDispose = { wbWebTarget == null || wbWebTarget === target })
+                }
             }
         }
         composable(Routes.WEB) { entry ->
