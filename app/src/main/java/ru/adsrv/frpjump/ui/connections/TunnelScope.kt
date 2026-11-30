@@ -20,7 +20,7 @@ internal fun inSavedScope(scope: List<String>, row: WbSavedRow): Boolean = scope
 
 internal fun wbSavedMatches(row: WbSavedRow, query: String, context: android.content.Context): Boolean =
     listOf(row.item.deviceTitle, row.item.serial, row.item.title, row.item.port?.toString().orEmpty(),
-        context.getString(if (row.item.kind == ru.adsrv.frpjump.wbcloud.WbSavedKind.SSH) ru.adsrv.frpjump.R.string.kind_ssh else ru.adsrv.frpjump.R.string.kind_web))
+        context.getString(when (row.item.kind) { ru.adsrv.frpjump.wbcloud.WbSavedKind.SSH -> ru.adsrv.frpjump.R.string.kind_ssh; ru.adsrv.frpjump.wbcloud.WbSavedKind.GRAFANA -> ru.adsrv.frpjump.R.string.wb_grafana; else -> ru.adsrv.frpjump.R.string.kind_web }))
         .any { ru.adsrv.frpjump.devices.searchMatches(it, query) }
 
 /** Separate WB shortcut key, shared by both scoped and global projections. */

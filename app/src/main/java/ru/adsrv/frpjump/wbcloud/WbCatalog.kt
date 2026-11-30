@@ -98,48 +98,49 @@ class WbCatalog(private val session: WbSession, private val api: WbCloudApi) : D
             if (!owner()) return@request false
             val controller = api.controller(access, item.serial)
             if (controller.id != item.controller || controller.serialNumber != item.serial ||
-                controller.organization.id != item.organization || !controller.isAgentOk) return@request false
+                controller.organization.id != item.organization || (!controller.isAgentOk && item.kind != WbSavedKind.GRAFANA)) return@request false
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
             if (!owner()) return@request false
             if (item.kind == WbSavedKind.WEB_SERVICE && api.services(access, item.serial).none { it.id == item.serviceId && it.port == item.port }) return@request false
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
             owner()
         }
-        if (confirmed) terminalDeniedOrganizations.update { it - item.organization }
+        if (confirmed && item.kind != WbSavedKind.GRAFANA) terminalDeniedOrganizations.update { it - item.organization }
         confirmed
     } catch (e: WbReauthenticationRequired) { lock.withLock { fail(e) }; false }
       catch (e: CancellationException) { throw e }
       catch (_: Exception) { false }
     }
 
-    private fun serviceAllowed(organization: String, controller: String, serial: String): Boolean {
-        val current = view.value
-        return !current.reauthentication && current.selected?.id == organization &&
-            current.controllers.orEmpty().any { it.name == controller && it.serialNumber == serial && it.online && !it.stale && !it.disabled }
-    }
-
-    internal suspend fun services(organization: String, controller: String, serial: String, owner: () -> Boolean): List<WbService> = try {
-        session.request { access ->
-            kotlinx.coroutines.currentCoroutineContext().ensureActive()
-            check(owner() && serviceAllowed(organization, controller, serial))
-            api.services(access, serial)
-        }
-    } catch (e: WbReauthenticationRequired) { lock.withLock { fail(e) }; throw e }
-      catch (e: WbHttpException) { if (e.status == 403) lock.withLock { fail(e, organization) }; throw e }
-
-    internal suspend fun addService(organization: String, controller: String, serial: String, port: Int, name: String, owner: () -> Boolean): WbService {
-        require(validWbServicePort(port) && name.length <= 64)
-        check(owner() && serviceAllowed(organization, controller, serial))
-        check(confirmController(organization, controller, serial))
+    /** Readiness is an optional organization capability and may be checked while offline. */
+    internal suspend fun grafanaReadyForTarget(target: WbSavedTunnel, owner: () -> Boolean): Boolean {
+        val exact = target.copy(kind = WbSavedKind.GRAFANA, serviceId = null, port = null)
+        if (!confirmSaved(exact, owner)) return false
         return try {
             session.request { access ->
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                check(owner() && serviceAllowed(organization, controller, serial))
-                api.addService(access, serial, port, name)
+                check(owner())
+                api.grafanaReady(access, target.organization)
             }
         } catch (e: WbReauthenticationRequired) { lock.withLock { fail(e) }; throw e }
-          catch (e: WbHttpException) { if (e.status == 403) lock.withLock { fail(e, organization) }; throw e }
     }
+
+    /** Called after exact identity confirmation; a fresh handoff is minted for each explicit Open/retry. */
+    internal suspend fun openGrafana(profile: String, target: WbSavedTunnel, owner: () -> Boolean): WbWebTarget = try {
+        session.request { access ->
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            check(owner() && api.grafanaReady(access, target.organization))
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            check(owner())
+            val nonce = api.grafanaNonce(access, target.organization)
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            check(owner() && nonce.isNotBlank() && nonce.length <= 4096)
+            val url = okhttp3.HttpUrl.Builder().scheme("https").host("metrics.wirenboard.cloud")
+                .addPathSegment("grafana-auth").addPathSegment("")
+                .addQueryParameter("nonce", nonce).addQueryParameter("controller_sn", target.serial).build().toString()
+            WbWebTarget(profile, target.serial, target.deviceTitle, url, WbWebKind.GRAFANA, target)
+        }
+    } catch (e: WbReauthenticationRequired) { lock.withLock { fail(e) }; throw e }
 
     /** Service management for an exact saved/scoped controller without changing catalog selection. */
     internal suspend fun servicesForTarget(target: WbSavedTunnel, owner: () -> Boolean): List<WbService> {

@@ -48,7 +48,7 @@ internal fun WbTunnelsPanel(scope: WbDeviceScope, catalog: WbCatalog?, routeProf
     onAdd: (WbDeviceScope, DeviceRow) -> Unit, savedContent: @Composable (WbSavedRow) -> Unit) {
     val view by (catalog?.view ?: remember { kotlinx.coroutines.flow.MutableStateFlow(WbCatalogView()) }).collectAsStateWithLifecycle()
     val row = if (routeProfile == scope.profile) wbScopedRow(scope, view) else null
-    val canAdd = storeAvailable && isOwner() && row != null && row.online && !row.stale && !row.disabled
+    val canAdd = storeAvailable && isOwner() && row != null && !row.stale && !row.disabled
     Column(Modifier.fillMaxWidth().testTag("wb_tunnels"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (!storeAvailable) Text(stringResource(R.string.wb_saved_unavailable), color = AppTheme.colors.error)
         WbScopedContent(scope, row, query, savedItems, canAdd, { row?.let { onAdd(scope, it) } }, savedContent)
@@ -81,7 +81,7 @@ internal fun WbTargetCard(kind: WbSavedKind, title: String, port: Int?, enabled:
     val ssh = kind == WbSavedKind.SSH
     val label = stringResource(if (ssh) R.string.terminal else R.string.open)
     val shown = if (kind == WbSavedKind.WEB_SERVICE) title.ifBlank { port.toString() }
-        else stringResource(if (ssh) R.string.kind_ssh else R.string.kind_web)
+        else stringResource(if (ssh) R.string.kind_ssh else if (kind == WbSavedKind.GRAFANA) R.string.wb_grafana else R.string.kind_web)
     val detail = if (kind == WbSavedKind.WEB_SERVICE) "${stringResource(R.string.kind_web)} · $port" else null
     ConnectionCardSurface(active = false, modifier = Modifier.fillMaxWidth().testTag(cardTag).connectionCardActivation(enabled, label, onOpen)) {
         ConnectionCardLayout(showActions = true, dimmed = !enabled,

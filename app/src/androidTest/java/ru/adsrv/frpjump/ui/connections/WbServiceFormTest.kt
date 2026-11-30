@@ -101,6 +101,23 @@ class WbServiceFormTest {
         assertEquals(WbSaveChoice.Existing(service), saved)
     }
 
+    @Test fun grafanaUsesSharedEditorWithoutPortAndDoesNotOpenOnSave() {
+        var saved: WbSaveChoice? = null
+        compose.setContent {
+            FrpJumpTheme(mode = ThemeMode.DARK) {
+                WbServiceSheet("Boiler", emptyList(), false, false, false, true,
+                    onDismiss = {}, onSave = { saved = it }, onRefresh = {},
+                    grafanaReady = true, servicesAvailable = false)
+            }
+        }
+        compose.onNodeWithText("Grafana").performClick()
+        compose.onNodeWithTag("wb_service_port").assertDoesNotExist()
+        compose.onNodeWithTag("wb_service_name").assertDoesNotExist()
+        capture("wb-grafana-form")
+        compose.onNodeWithTag("wb_service_save").performScrollTo().assertIsEnabled().performClick()
+        assertEquals(WbSaveChoice.Grafana, saved)
+    }
+
     @Test fun frpSheetStartsWithSshAndSavesWithConnectNow() {
         var saved: Connection? = null
         var connectNow = false

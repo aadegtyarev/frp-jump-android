@@ -20,16 +20,18 @@ internal fun WbSavedEditor(target: WbSavedTunnel, catalog: WbCatalog, owner: () 
     var error by remember(target, catalog) { mutableStateOf(false) }
     var saving by remember(target, catalog) { mutableStateOf(false) }
     var uncertain by remember(target, catalog) { mutableStateOf(false) }
+    var grafanaReady by remember(target, catalog) { mutableStateOf(false) }
+    var grafanaJob by remember(target, catalog) { mutableStateOf<Job?>(null) }
     var job by remember(target, catalog) { mutableStateOf<Job?>(null) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var started by remember(lifecycle) { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) }
     DisposableEffect(lifecycle, target, catalog) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_START) started = true
-            if (event == Lifecycle.Event.ON_STOP) { started = false; job?.cancel(); services = null }
+            if (event == Lifecycle.Event.ON_STOP) { started = false; job?.cancel(); grafanaJob?.cancel(); grafanaReady = false; services = null }
         }
         lifecycle.addObserver(observer)
-        onDispose { lifecycle.removeObserver(observer); job?.cancel() }
+        onDispose { lifecycle.removeObserver(observer); job?.cancel(); grafanaJob?.cancel() }
     }
     fun load() {
         if (!owner() || loading || saving) return
@@ -47,14 +49,23 @@ internal fun WbSavedEditor(target: WbSavedTunnel, catalog: WbCatalog, owner: () 
     LaunchedEffect(started, loading, services, error) {
         if (started && services == null && !loading && !error && owner()) load()
     }
+    LaunchedEffect(started, target, catalog) {
+        if (started && owner()) {
+            grafanaJob = coroutine.launch {
+                try { grafanaReady = catalog.grafanaReadyForTarget(target, owner) }
+                catch (e: CancellationException) { throw e } catch (_: Exception) { grafanaReady = false }
+            }
+        }
+    }
     fun allowed(choice: WbSaveChoice): Boolean = when (choice) {
         WbSaveChoice.Ssh -> canSave(WbSavedKind.SSH, null)
         WbSaveChoice.HomeUi -> canSave(WbSavedKind.HOME_UI, null)
+        WbSaveChoice.Grafana -> grafanaReady && canSave(WbSavedKind.GRAFANA, null)
         is WbSaveChoice.Existing -> canSave(WbSavedKind.WEB_SERVICE, choice.service.port)
         is WbSaveChoice.NewWeb -> canSave(WbSavedKind.WEB_SERVICE, choice.port)
     }
     fun save(choice: WbSaveChoice) {
-        if (!owner() || saving || uncertain || services == null || !allowed(choice)) return
+        if (!owner() || saving || uncertain || (choice is WbSaveChoice.Existing || choice is WbSaveChoice.NewWeb) && services == null || !allowed(choice)) return
         job?.cancel()
         job = coroutine.launch {
             saving = true; uncertain = true
@@ -67,6 +78,7 @@ internal fun WbSavedEditor(target: WbSavedTunnel, catalog: WbCatalog, owner: () 
                 val kind = when (choice) {
                     WbSaveChoice.Ssh -> WbSavedKind.SSH
                     WbSaveChoice.HomeUi -> WbSavedKind.HOME_UI
+                    WbSaveChoice.Grafana -> WbSavedKind.GRAFANA
                     else -> WbSavedKind.WEB_SERVICE
                 }
                 check(owner())
@@ -76,6 +88,6 @@ internal fun WbSavedEditor(target: WbSavedTunnel, catalog: WbCatalog, owner: () 
             finally { saving = false }
         }
     }
-    WbServiceSheet(target.deviceTitle, services.orEmpty(), saving, uncertain, loading || services == null && !error, owner() && services != null,
-        onDismiss = { if (!saving) onDismiss() }, onSave = ::save, onRefresh = ::load, loadError = error, canSave = ::allowed)
+    WbServiceSheet(target.deviceTitle, services.orEmpty(), saving, uncertain, loading || services == null && !error, owner(),
+        onDismiss = { if (!saving) onDismiss() }, onSave = ::save, onRefresh = ::load, loadError = error, canSave = ::allowed, grafanaReady = grafanaReady, servicesAvailable = services != null)
 }

@@ -278,6 +278,8 @@ private fun ConnectionEditor(
     saveTag: String = "",
     beforePort: @Composable () -> Unit = {},
     portExtra: @Composable () -> Unit = {},
+    showPort: Boolean = true,
+    showName: Boolean = true,
     afterName: @Composable () -> Unit = {},
     beforeSave: @Composable () -> Unit = {},
 ) {
@@ -297,7 +299,7 @@ private fun ConnectionEditor(
                     }
                 }
                 beforePort()
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (showPort) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Field(
                         label = portLabel, value = port, onValueChange = { onPort(it.filter(Char::isDigit).take(5)) },
                         modifier = if (portTag.isEmpty()) Modifier else Modifier.testTag(portTag), enabled = portEnabled,
@@ -305,7 +307,7 @@ private fun ConnectionEditor(
                     )
                     portExtra()
                 }
-                Field(
+                if (showName) Field(
                     label = nameLabel, value = name, onValueChange = { onName(it.take(nameLimit)) },
                     modifier = if (nameTag.isEmpty()) Modifier else Modifier.testTag(nameTag), enabled = nameEnabled,
                     placeholder = namePlaceholder, problem = nameProblem,
@@ -335,42 +337,48 @@ private fun ConnectionEditor(
 internal sealed interface WbSaveChoice {
     data object Ssh : WbSaveChoice
     data object HomeUi : WbSaveChoice
+    data object Grafana : WbSaveChoice
     data class Existing(val service: ru.adsrv.frpjump.wbcloud.WbService) : WbSaveChoice
     data class NewWeb(val port: Int, val name: String) : WbSaveChoice
 }
 
+private enum class WbEditorKind { SSH, WEB, GRAFANA }
+
 @Composable
 internal fun WbServiceSheet(device: String, services: List<ru.adsrv.frpjump.wbcloud.WbService>, busy: Boolean, uncertain: Boolean, refreshing: Boolean, available: Boolean,
     onDismiss: () -> Unit, onSave: (WbSaveChoice) -> Unit, onRefresh: () -> Unit, loadError: Boolean = false,
-    canSave: (WbSaveChoice) -> Boolean = { true }) {
-    var kind by rememberSaveable(device) { mutableStateOf(PortKind.SSH) }
+    canSave: (WbSaveChoice) -> Boolean = { true }, grafanaReady: Boolean = false, servicesAvailable: Boolean = true) {
+    var kind by rememberSaveable(device) { mutableStateOf(WbEditorKind.SSH) }
     var port by rememberSaveable(device) { mutableStateOf("22") }
     var name by rememberSaveable(device) { mutableStateOf("") }
     val number = port.toIntOrNull()
     val existing = services.firstOrNull { it.port == number }
     val choice = when {
-        kind == PortKind.SSH && number == 22 -> WbSaveChoice.Ssh
-        kind == PortKind.WEB && number == 80 -> WbSaveChoice.HomeUi
-        kind == PortKind.WEB && existing != null -> WbSaveChoice.Existing(existing)
-        kind == PortKind.WEB && number != null && ru.adsrv.frpjump.wbcloud.validWbServicePort(number) && services.size < 20 -> WbSaveChoice.NewWeb(number, name.trim())
+        kind == WbEditorKind.GRAFANA && grafanaReady -> WbSaveChoice.Grafana
+        kind == WbEditorKind.SSH && number == 22 -> WbSaveChoice.Ssh
+        kind == WbEditorKind.WEB && number == 80 -> WbSaveChoice.HomeUi
+        kind == WbEditorKind.WEB && existing != null -> WbSaveChoice.Existing(existing)
+        kind == WbEditorKind.WEB && number != null && ru.adsrv.frpjump.wbcloud.validWbServicePort(number) && services.size < 20 -> WbSaveChoice.NewWeb(number, name.trim())
         else -> null
     }
     val colors = AppTheme.colors
     ConnectionEditor(
         title = stringResource(R.string.new_connection), device = device, busy = busy, onDismiss = onDismiss,
-        port = port, onPort = { port = it }, portLabel = stringResource(if (kind == PortKind.SSH) R.string.port_on_device else R.string.wb_web_service_port), portEnabled = !busy && kind == PortKind.WEB,
+        port = port, onPort = { port = it }, portLabel = stringResource(if (kind == WbEditorKind.SSH) R.string.port_on_device else R.string.wb_web_service_port), portEnabled = !busy && kind == WbEditorKind.WEB,
         portProblem = if (port.isNotEmpty() && choice == null) stringResource(if (services.size >= 20) R.string.wb_web_service_limit else R.string.wb_web_service_invalid) else null,
         portTag = "wb_service_port", name = name, onName = { name = it }, nameLimit = 64,
         nameLabel = stringResource(R.string.wb_web_service_name), nameEnabled = !busy, nameTag = "wb_service_name",
-        saveEnabled = available && choice != null && canSave(choice) && !busy && !uncertain && !refreshing,
+        saveEnabled = available && choice != null && canSave(choice) && !busy && !uncertain &&
+            (choice !is WbSaveChoice.Existing && choice !is WbSaveChoice.NewWeb || servicesAvailable && !refreshing),
         onSave = { choice?.let(onSave) }, saveTag = "wb_service_save",
         beforePort = {
-            Segmented(listOf(PortKind.SSH, PortKind.WEB), kind, label = { kindLabel(it) }, enabled = !busy) {
-                kind = it; port = if (it == PortKind.SSH) "22" else "80"; name = ""
+            Segmented(listOf(WbEditorKind.SSH, WbEditorKind.WEB) + if (grafanaReady) listOf(WbEditorKind.GRAFANA) else emptyList(), kind,
+                label = { when (it) { WbEditorKind.SSH -> kindLabel(PortKind.SSH); WbEditorKind.WEB -> kindLabel(PortKind.WEB); WbEditorKind.GRAFANA -> stringResource(R.string.wb_grafana) } }, enabled = !busy) {
+                kind = it; port = if (it == WbEditorKind.SSH) "22" else "80"; name = ""
             }
         },
         portExtra = {
-            if (kind == PortKind.WEB && services.isNotEmpty()) {
+            if (kind == WbEditorKind.WEB && services.isNotEmpty()) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     services.forEach { service ->
                         PresetChip("${service.displayName} · ${service.port}", selected = number == service.port) {
@@ -380,6 +388,8 @@ internal fun WbServiceSheet(device: String, services: List<ru.adsrv.frpjump.wbcl
                 }
             }
         },
+        showPort = kind != WbEditorKind.GRAFANA,
+        showName = kind != WbEditorKind.GRAFANA,
         beforeSave = {
             if (refreshing) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
             if (loadError) {

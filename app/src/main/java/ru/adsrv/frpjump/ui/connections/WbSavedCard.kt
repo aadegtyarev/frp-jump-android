@@ -41,7 +41,7 @@ internal fun WbSavedCard(row: WbSavedRow, catalog: WbCatalog?, owner: () -> Bool
     fun allowed(snapshot: WbCatalogView): Boolean {
         if (snapshot.reauthentication) return false
         val known = wbScopedRow(scope, snapshot) ?: return true
-        return known.online && !known.stale && !known.disabled
+        return row.item.kind == WbSavedKind.GRAFANA || known.online && !known.stale && !known.disabled
     }
     fun admitted(): Boolean = catalog != null && owner() && allowed(catalog.view.value)
     val failed = stringResource(R.string.wb_web_failed)

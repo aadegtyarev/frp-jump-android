@@ -2,6 +2,7 @@ package ru.adsrv.frpjump.wbcloud
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.jsonObject
@@ -49,6 +50,13 @@ data class WbControllerPage(val count: Int, val next: String? = null, val result
 data class WbService(val id: String, val port: Int, val name: String = "", val displayName: String)
 @Serializable
 private data class WbServiceRequest(val port: Int, val name: String = "")
+
+@Serializable
+private data class WbGrafanaReadiness(val isGrafanaReady: Boolean)
+@Serializable
+private data class WbGrafanaRequest(@SerialName("org_id") val organization: String)
+@Serializable
+private data class WbGrafanaNonce(val nonce: String)
 
 /** Status only: neither server responses nor credentials enter UI or assistant errors. */
 class WbHttpException(val status: Int, val needsSecondFactor: Boolean = false, val validationError: Boolean = false) : Exception("WB Cloud HTTP $status")
@@ -115,6 +123,13 @@ class WbCloudApi internal constructor(
 
     suspend fun controller(access: String, serial: String): WbControllerDetail =
         WireJson.decodeFromString(call(authorized(access, "controllers", serial).get().build()))
+
+    suspend fun grafanaReady(access: String, organization: String): Boolean =
+        WireJson.decodeFromString<WbGrafanaReadiness>(call(authorized(access, "organizations", organization, "grafana-access").get().build())).isGrafanaReady
+
+    suspend fun grafanaNonce(access: String, organization: String): String =
+        WireJson.decodeFromString<WbGrafanaNonce>(call(authorized(access, "grafana-session-start")
+            .post(oneShot(WireJson.encodeToString(WbGrafanaRequest(organization)).toRequestBody(JSON))).build())).nonce
 
     suspend fun webUrl(access: String, serial: String, kind: WbWebKind = WbWebKind.HOME_UI): String? = WireJson.decodeFromString<ControllerTunnelAccess>(
         call(authorized(access, "controllers", serial, "tcp-tunnels", kind.service).post(ByteArray(0).toRequestBody(null)).build()),
