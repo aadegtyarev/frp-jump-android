@@ -1775,10 +1775,6 @@
     <string name="wb_controller_unavailable">Контроллер недоступен.</string>
     <string name="wb_web_failed">Не удалось открыть веб-интерфейс</string>
     <string name="wb_web_update_webview">Обновите Android System WebView, чтобы открыть веб-интерфейс.</string>
-    <string name="wb_ssh_probe">Проверить SSH</string>
-    <string name="wb_ssh_waiting">Ожидание соединения</string>
-    <string name="wb_ssh_connected">WebSocket открылся</string>
-    <string name="wb_ssh_bytes">Первое непустое двоичное сообщение WebSocket: %1$d байт</string>
     <string name="wb_terminal_failed">Не удалось открыть терминал. Проверьте подключение и повторите попытку.</string>
     <string name="wb_terminal_sign_in_failed">Не удалось войти по SSH. Проверьте данные для входа на контроллер.</string>
     <string name="wb_key_disclosure">Для входа закрытый ключ и пароль ключа будут отправлены шлюзу WB Cloud.</string>

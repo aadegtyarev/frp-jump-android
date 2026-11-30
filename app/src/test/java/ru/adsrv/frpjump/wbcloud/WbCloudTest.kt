@@ -59,16 +59,16 @@ class WbCloudTest {
         }
         val session = WbSession(Memory(), Box(), api)
         session.saveInitial(WbIdentity("id", "synthetic@example.invalid"), WbTokens("access", "refresh"))
-        val target = WbCatalog(session, api).openWeb("profile", "WB-001", "Boiler", WbWebKind.SSH_PROBE)
+        val target = WbCatalog(session, api).openWeb("profile", "WB-001", "Boiler", WbWebKind.SSH_TERMINAL)
         assertEquals("/api/v1/controllers/WB-001/tcp-tunnels/ssh/", requests.single().url.encodedPath)
         assertEquals("POST", requests.single().method)
-        assertEquals(WbWebKind.SSH_PROBE, target.kind)
+        assertEquals(WbWebKind.SSH_TERMINAL, target.kind)
         assertFalse(target.toString().contains("canary"))
-        assertTrue(validWbWebUrl("WB-001", target.url, WbWebKind.SSH_PROBE))
+        assertTrue(validWbWebUrl("WB-001", target.url, WbWebKind.SSH_TERMINAL))
         assertFalse(validWbWebUrl("WB-001", target.url, WbWebKind.HOME_UI))
-        assertFalse(validWbWebUrl("WB-001", "https://wb-001.http.wirenboard.cloud/", WbWebKind.SSH_PROBE))
-        assertFalse(validWbWebUrl("WB-001", "https://wb-002.ssh.wirenboard.cloud/", WbWebKind.SSH_PROBE))
-        assertFalse(validWbWebUrl("WB-001", "http://wb-001.ssh.wirenboard.cloud/", WbWebKind.SSH_PROBE))
+        assertFalse(validWbWebUrl("WB-001", "https://wb-001.http.wirenboard.cloud/", WbWebKind.SSH_TERMINAL))
+        assertFalse(validWbWebUrl("WB-001", "https://wb-002.ssh.wirenboard.cloud/", WbWebKind.SSH_TERMINAL))
+        assertFalse(validWbWebUrl("WB-001", "http://wb-001.ssh.wirenboard.cloud/", WbWebKind.SSH_TERMINAL))
     }
 
     @Test fun controllerWebPendingCanBeCancelled() = runBlocking {

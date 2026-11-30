@@ -6,7 +6,6 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 sealed class WbWebKind(internal val service: String) {
     data object HOME_UI : WbWebKind("http")
-    data object SSH_PROBE : WbWebKind("ssh")
     data object SSH_TERMINAL : WbWebKind("ssh")
     data class ServicePort(val port: Int) : WbWebKind(port.toString()) {
         init { require(validWbServicePort(port)) }

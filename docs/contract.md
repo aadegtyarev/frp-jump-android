@@ -179,11 +179,6 @@ creating a service. The browser verifies the dedicated HTTPS origin for that
 controller and port and uses the same account storage and navigation rules
 as HomeUI.
 
-Check SSH in the SSH card's menu opens the cloud provider's controller sign-in form and
-shows whether its WebSSH socket opened and the size of the first nonempty binary message.
-The probe receives only status and message length from the selected controller's
-main frame. It keeps no credentials, terminal contents or session identifiers.
-
 The Terminal action opens the shared sign-in dialog and terminal. FRP and WB Cloud
 use the same tab list, terminal controls, drafts and Sessions screen. Back leaves
 open tabs available from Sessions. Explicit close, profile removal and observed
