@@ -11,6 +11,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -106,7 +108,7 @@ internal fun WbTunnelsContent(scope: WbDeviceScope, row: DeviceRow?, query: Stri
     val sshMatches = deviceMatches || ru.adsrv.frpjump.devices.searchMatches(stringResource(R.string.kind_ssh), search)
     val webMatches = deviceMatches || ru.adsrv.frpjump.devices.searchMatches(stringResource(R.string.kind_web), search)
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(row?.label?.takeIf { it.isNotBlank() } ?: scope.serial, modifier = Modifier.padding(start = 4.dp), fontSize = 15.sp)
+        Text(row?.label?.takeIf { it.isNotBlank() } ?: scope.serial, modifier = Modifier.padding(start = 4.dp).semantics { heading() }, color = colors.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
         Text(stringResource(when {
             row == null && loading -> R.string.device_checking
             row == null -> R.string.wb_controller_unavailable
