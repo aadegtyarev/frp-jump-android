@@ -179,7 +179,7 @@ class SessionsRedesignTest {
                         SessionsScreen(terminals, app.mqtt, pending.hidden, SessionCloser(pending, {}, {}), emptyMap(), {}, {}, onSettings = { nav.openSettings() })
                     }
                     composable(Routes.SETTINGS) {
-                        SettingsScreen(viewModel { SettingsViewModel(app) }, null, null, {}, {}, { nav.popBackStack() }, {})
+                        SettingsScreen(viewModel { SettingsViewModel(app) }, { nav.popBackStack() }, {})
                     }
                 }
             }

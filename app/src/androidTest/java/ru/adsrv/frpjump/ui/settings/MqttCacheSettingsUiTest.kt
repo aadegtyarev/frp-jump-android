@@ -55,7 +55,7 @@ class MqttCacheSettingsUiTest {
             vm = SettingsViewModel(app)
             models.put("mqtt-cache-settings", vm)
         }
-        compose.setContent { FrpJumpTheme { SettingsScreen(vm, null, null, {}, {}, onBack = null, onAssistant = {}) } }
+        compose.setContent { FrpJumpTheme { SettingsScreen(vm, onBack = null, onAssistant = {}) } }
         compose.onNodeWithText(text(R.string.mqtt_cache_title)).performScrollTo().performClick()
         edit("mqtt_cache_bytes", "8192")
         edit("mqtt_cache_topics", "17")
@@ -79,7 +79,7 @@ class MqttCacheSettingsUiTest {
             vm = SettingsViewModel(app)
             models.put("mqtt-back-settings", vm)
         }
-        compose.setContent { FrpJumpTheme { SettingsScreen(vm, null, null, {}, {}, onBack = { leftSettings++ }, onAssistant = {}) } }
+        compose.setContent { FrpJumpTheme { SettingsScreen(vm, onBack = { leftSettings++ }, onAssistant = {}) } }
         for ((title, tag) in listOf(R.string.mqtt_cache_title to "mqtt_cache_bytes", R.string.mqtt_ingress_title to "mqtt_limit_payload")) {
             compose.onNodeWithText(text(title)).performScrollTo().performClick()
             compose.onNodeWithTag(tag).assertExists()

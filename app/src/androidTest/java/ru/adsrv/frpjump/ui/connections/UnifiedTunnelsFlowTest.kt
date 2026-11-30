@@ -89,7 +89,7 @@ class UnifiedTunnelsFlowTest {
                         { stopped = it }, {}, { added = it.profile }, { nav.openSettings() })
                 }
                 composable(Routes.SETTINGS) {
-                    SettingsScreen(viewModel { SettingsViewModel(compose.activity.application as FrpJumpApp) }, null, null, {}, {}, { nav.popBackStack() }, {})
+                    SettingsScreen(viewModel { SettingsViewModel(compose.activity.application as FrpJumpApp) }, { nav.popBackStack() }, {})
                 }
                 composable("files") { Button(onClick = { nav.popBackStack() }) { Text("Back from Files") } }
             }

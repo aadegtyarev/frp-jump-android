@@ -58,6 +58,8 @@ class ProfilesViewModel(private val app: FrpJumpApp, private val profiles: Profi
 
     private val _forget = MutableStateFlow<ForgetState?>(null)
     val forget: StateFlow<ForgetState?> = _forget
+    private val _completedForget = MutableStateFlow<String?>(null)
+    val completedForget: StateFlow<String?> = _completedForget
 
     init {
         // Each profile's server and phone name: the Keystore, off the main thread. Read once
@@ -111,10 +113,12 @@ class ProfilesViewModel(private val app: FrpJumpApp, private val profiles: Profi
      */
     fun forget(id: String, failureAsNotice: Boolean = false, onForgotten: () -> Unit): Boolean {
         if (_forget.value?.busy == true) return false
+        _completedForget.value = null
         _forget.value = ForgetState(id)
         val work = app.appScope.async { forgetProfile(app, id) }
         viewModelScope.launch {
             val failure = work.await()
+            if (failure == null) _completedForget.value = id
             if (failure != null && failureAsNotice) {
                 app.session.postNotice(failure, forProfile = app.profiles.state.value.index.current)
                 _forget.value = null

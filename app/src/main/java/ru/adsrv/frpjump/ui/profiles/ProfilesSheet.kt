@@ -38,6 +38,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -144,6 +145,8 @@ private fun ProfileRow(
     onClick: () -> Unit,
     onEdit: () -> Unit,
     onForget: () -> Unit,
+    onSwitch: (() -> Unit)? = null,
+    management: Boolean = false,
 ) {
     val colors = AppTheme.colors
     Column {
@@ -155,6 +158,7 @@ private fun ProfileRow(
             border = if (item.current) BorderStroke(1.5.dp, colors.accent) else BorderStroke(1.dp, colors.divider),
             modifier = Modifier
                 .fillMaxWidth()
+                .testTag("profile_row_${item.id}")
                 .heightIn(min = 44.dp),
         ) {
             Row(
@@ -201,7 +205,7 @@ private fun ProfileRow(
                         CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                     }
                 } else {
-                    ProfileMenu(canForget, onEdit, onForget)
+                    if (!management || onSwitch != null) ProfileMenu(canForget, onEdit, onForget, onSwitch, management)
                 }
             }
         }
@@ -210,18 +214,19 @@ private fun ProfileRow(
 
 /** "⋮": name and colour, forget. */
 @Composable
-private fun ProfileMenu(canForget: Boolean, onEdit: () -> Unit, onForget: () -> Unit) {
+private fun ProfileMenu(canForget: Boolean, onEdit: () -> Unit, onForget: () -> Unit, onSwitch: (() -> Unit)?, management: Boolean) {
     var open by remember { mutableStateOf(false) }
     Box {
         IconButton(onClick = { open = true }) {
             Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.more), tint = AppTheme.colors.muted)
         }
         AppDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            DropdownMenuItem(text = { Text(stringResource(R.string.name_and_color)) }, onClick = {
+            if (management && onSwitch != null) DropdownMenuItem(text = { Text(stringResource(R.string.switch_profile)) }, onClick = { open = false; onSwitch() })
+            if (!management) DropdownMenuItem(text = { Text(stringResource(R.string.name_and_color)) }, onClick = {
                 open = false
                 onEdit()
             })
-            DropdownMenuItem(
+            if (!management) DropdownMenuItem(
                 text = { Text(stringResource(R.string.forget_profile), color = if (canForget) AppTheme.colors.error else AppTheme.colors.muted) },
                 enabled = canForget,
                 onClick = {
@@ -243,7 +248,7 @@ private fun AddProfileRow(onClick: () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             // Full accent: at least 3:1 against the sheet in both themes (see the palette test).
-            .dashedBorder(colors.accent, 16.dp),
+            .dashedBorder(colors.accent, 16.dp).testTag("profiles_add"),
     ) {
         Row(
             Modifier.padding(14.dp),
@@ -259,6 +264,35 @@ private fun AddProfileRow(onClick: () -> Unit) {
                 Icon(Icons.Filled.Add, contentDescription = null, tint = colors.accent)
             }
             Text(stringResource(R.string.add_profile), color = colors.accent, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+        }
+    }
+}
+
+/** Profile management uses the same rows as the recovery switcher. */
+@Composable
+fun ProfilesScreen(vm: ProfilesViewModel, onBack: () -> Unit, onAdd: () -> Unit,
+    onEdit: (String) -> Unit, onSwitched: () -> Unit) {
+    val items by vm.items.collectAsStateWithLifecycle()
+    val forget by vm.forget.collectAsStateWithLifecycle()
+    ProfilesContent(items, forget, onBack, onAdd, onEdit) { id -> vm.switchTo(id, onSwitched) }
+}
+
+@Composable
+internal fun ProfilesContent(items: List<ProfileItem>, forget: ForgetState?, onBack: () -> Unit,
+    onAdd: () -> Unit, onEdit: (String) -> Unit, onSwitch: (String) -> Unit) {
+    androidx.compose.material3.Scaffold(topBar = {
+        ru.adsrv.frpjump.ui.AppTopBar(stringResource(R.string.profiles), null, onBack)
+    }) { padding ->
+        Column(Modifier.padding(padding).verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 8.dp).navigationBarsPadding(),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items.forEach { item ->
+                ProfileRow(item, forget?.busy == true && forget?.id == item.id,
+                    canForget = false, onClick = { onEdit(item.id) }, onEdit = {}, onForget = {},
+                    onSwitch = if (!item.current || item.activationPending) ({ onSwitch(item.id) }) else null,
+                    management = true)
+            }
+            AddProfileRow(onAdd)
         }
     }
 }

@@ -81,6 +81,7 @@ import ru.adsrv.frpjump.tunnel.TunnelRef
 import ru.adsrv.frpjump.ui.enroll.EnrollViewModel
 import ru.adsrv.frpjump.ui.profiles.ProfileEditScreen
 import ru.adsrv.frpjump.ui.profiles.ProfileEditViewModel
+import ru.adsrv.frpjump.ui.profiles.ProfilesScreen
 import ru.adsrv.frpjump.ui.profiles.ProfilesSheet
 import ru.adsrv.frpjump.ui.profiles.ProfilesViewModel
 import ru.adsrv.frpjump.ui.settings.SettingsScreen
@@ -107,6 +108,7 @@ import ru.adsrv.frpjump.wbcloud.WbTerminalTransport
 internal object Routes {
     const val LOADING = "loading"
     const val ENROLL = "enroll"
+    const val PROFILES = "profiles"
     const val ADD_PROFILE = "profiles/add"
     const val PROFILE = "profile/{id}"
     const val DEVICES = "devices"
@@ -314,9 +316,46 @@ fun AppNav() {
                 chooseProvider = true,
             )
         }
+        composable(Routes.PROFILES) { entry ->
+            val vm = viewModel { ProfilesViewModel(app) }
+            val scope = rememberCoroutineScope()
+            val pendingNotice by app.session.notice.collectAsStateWithLifecycle()
+            val profilesState by app.profiles.state.collectAsStateWithLifecycle()
+            val currentEntry by nav.currentBackStackEntryAsState()
+            LaunchedEffect(pendingNotice, profilesState.index.current, currentEntry) {
+                if (currentEntry === entry && pendingNotice != null) {
+                    profilesState.index.current?.let { app.session.takeNotice(it) }?.let { app.notice(it, NoticeKind.WARN) }
+                }
+            }
+            ProfilesScreen(vm, onBack = { nav.popBackStack() }, onAdd = { nav.navigate(Routes.ADD_PROFILE) },
+                onEdit = { nav.navigate(Routes.profile(it)) }, onSwitched = {
+                    scope.launch {
+                        val route = routeFor(app)
+                        if (nav.currentBackStackEntry === entry && route != Routes.DEVICES) nav.replaceAll(route)
+                    }
+                })
+        }
         composable(Routes.PROFILE) { entry ->
             val id = entry.arguments?.getString("id").orEmpty()
-            ProfileEditScreen(vm = viewModel { ProfileEditViewModel(app, id) }, onBack = { nav.popBackStack() })
+            val profilesVm = viewModel { ProfilesViewModel(app) }
+            val items by profilesVm.items.collectAsStateWithLifecycle()
+            val forget by profilesVm.forget.collectAsStateWithLifecycle()
+            val completed by profilesVm.completedForget.collectAsStateWithLifecycle()
+            val currentEntry by nav.currentBackStackEntryAsState()
+            LaunchedEffect(completed, currentEntry) {
+                if (completed == id && currentEntry === entry) {
+                    val route = routeFor(app)
+                    if (nav.currentBackStackEntry === entry) {
+                        if (route == Routes.DEVICES && nav.previousBackStackEntry?.destination?.route == Routes.PROFILES) nav.popBackStack()
+                        else nav.replaceAll(route)
+                    }
+                }
+            }
+            ProfileEditScreen(vm = viewModel { ProfileEditViewModel(app, id) },
+                onBack = { if (nav.currentBackStackEntry === entry) nav.popBackStack() },
+                item = items.firstOrNull { it.id == id },
+                forget = if (completed == id) ru.adsrv.frpjump.ui.profiles.ForgetState(id) else forget?.takeIf { it.id == id },
+                onForget = { profilesVm.forget(id) {} })
         }
         composable(Routes.DEVICES) {
             val profilesVm = viewModel { ProfilesViewModel(app) }
@@ -748,24 +787,13 @@ fun AppNav() {
         }
         assistantRoutes(nav, app)
         composable(Routes.SETTINGS) {
-            val profilesVm = viewModel { ProfilesViewModel(app) }
-            val profiles by profilesVm.items.collectAsStateWithLifecycle()
-            val forget by profilesVm.forget.collectAsStateWithLifecycle()
-            val scope = rememberCoroutineScope()
-            var profilesOpen by rememberSaveable { mutableStateOf(false) }
             TakeUpdateAnnouncement()
             SettingsScreen(
                 vm = viewModel { SettingsViewModel(app) },
-                profile = profiles.firstOrNull { it.current },
-                forget = forget,
-                onEditProfile = { nav.navigate(Routes.profile(it)) },
-                // The next profile, if any; else enroll.
-                onForget = { id -> profilesVm.forget(id) { scope.launch { nav.replaceAll(routeFor(app)) } } },
                 onBack = { nav.popBackStack() },
                 onAssistant = { nav.navigate(Routes.ASSISTANT_SETTINGS) { launchSingleTop = true } },
-                onProfiles = { profilesOpen = true },
+                onProfiles = { nav.navigate(Routes.PROFILES) },
             )
-            if (profilesOpen) ProfileListSheet(profilesVm, nav, app, onDismiss = { profilesOpen = false })
         }
     }
 }

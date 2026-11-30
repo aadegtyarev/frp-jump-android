@@ -111,10 +111,8 @@ import ru.adsrv.frpjump.ui.ArrowLeftRightGlyph
 import ru.adsrv.frpjump.ui.DatabaseGlyph
 import ru.adsrv.frpjump.ui.InboxGlyph
 import ru.adsrv.frpjump.ui.LanguagesGlyph
-import ru.adsrv.frpjump.ui.LogOutGlyph
 import ru.adsrv.frpjump.ui.PuzzleGlyph
 import ru.adsrv.frpjump.ui.SunMoonGlyph
-import ru.adsrv.frpjump.ui.UserGlyph
 import ru.adsrv.frpjump.ui.ServerGlyph
 import ru.adsrv.frpjump.ui.RefreshCwGlyph
 import ru.adsrv.frpjump.ui.TimerGlyph
@@ -132,15 +130,12 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import ru.adsrv.frpjump.ui.MainButton
 import ru.adsrv.frpjump.ui.SecretField
 import ru.adsrv.frpjump.ui.notice
-import ru.adsrv.frpjump.ui.profiles.ForgetProfileDialog
-import ru.adsrv.frpjump.ui.profiles.ForgetState
-import ru.adsrv.frpjump.ui.profiles.ProfileItem
 import ru.adsrv.frpjump.ui.shortTime
 import ru.adsrv.frpjump.update.UpdateState
 import java.time.Instant
 
 /** Which sheet or dialog of the settings is open. */
-private enum class Open { PORTS, POLL, LOCK_AFTER, SSH_KEY, LANGUAGE, THEME, HISTORY, FORGET, NEEDS_SCREEN_LOCK, UPDATE }
+private enum class Open { PORTS, POLL, LOCK_AFTER, SSH_KEY, LANGUAGE, THEME, HISTORY, NEEDS_SCREEN_LOCK, UPDATE }
 
 /**
  * Settings as the mockup groups them: tunnels, background, security, terminal, assistant, MQTT,
@@ -150,11 +145,6 @@ private enum class Open { PORTS, POLL, LOCK_AFTER, SSH_KEY, LANGUAGE, THEME, HIS
 @Composable
 fun SettingsScreen(
     vm: SettingsViewModel,
-    /** The current profile, for the profile group. */
-    profile: ProfileItem?,
-    forget: ForgetState?,
-    onEditProfile: (id: String) -> Unit,
-    onForget: (id: String) -> Unit,
     /** The back arrow of the stack screen; null shows none. */
     onBack: (() -> Unit)?,
     /** Opens the Assistant settings screen. */
@@ -408,14 +398,6 @@ fun SettingsScreen(
         Group(null) {
             SettingRow(tile = { IconTile(ServerGlyph) }, label = stringResource(R.string.profiles), onClick = onProfiles, modifier = Modifier.testTag("settings_profiles")) { Chevron() }
         }
-        profile?.let {
-            ProfileGroup(
-                profile = it,
-                forget = forget?.takeIf { f -> f.id == it.id },
-                onEdit = { onEditProfile(it.id) },
-                onForget = { open = Open.FORGET },
-            )
-        }
         Group(stringResource(R.string.settings_about)) {
             VersionRow(update, onCheck = vm::checkForUpdates, onUpdate = { open = Open.UPDATE })
             RowDivider()
@@ -484,17 +466,6 @@ fun SettingsScreen(
             onPick = vm::setTheme,
             onDismiss = { open = null },
         )
-        Open.FORGET -> if (profile != null) {
-            ForgetProfileDialog(
-                item = profile,
-                busyElsewhere = forget?.busy == true,
-                onConfirm = {
-                    open = null
-                    onForget(profile.id)
-                },
-                onDismiss = { open = null },
-            )
-        }
         Open.NEEDS_SCREEN_LOCK -> AppAlertDialog(
             onDismissRequest = { open = null },
             title = { Text(stringResource(R.string.setting_app_lock)) },
@@ -715,33 +686,6 @@ internal fun SwitchRow(
 
 @Composable
 internal fun Chevron() = Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = AppTheme.colors.faint)
-
-/** The current profile: its name and colour, and "Forget profile" (last, red) with its progress or failure. */
-@Composable
-private fun ProfileGroup(profile: ProfileItem, forget: ForgetState?, onEdit: () -> Unit, onForget: () -> Unit) {
-    val colors = AppTheme.colors
-    Group(stringResource(R.string.settings_profile_group, profile.name)) {
-        SettingRow(
-            tile = { IconTile(UserGlyph) },
-            label = stringResource(R.string.name_and_color),
-            hint = profile.server?.let { stringResource(R.string.profile_server, it.host, it.deviceName) },
-            onClick = onEdit,
-        ) { Chevron() }
-        RowDivider()
-        SettingRow(
-            tile = { IconTile(LogOutGlyph, colors.errorContainer, colors.onErrorContainer) },
-            label = stringResource(R.string.forget_profile),
-            labelColor = colors.error,
-            hint = forget?.error ?: stringResource(R.string.forget_profile_hint),
-            hintColor = if (forget?.error != null) colors.error else colors.muted,
-            // Only once it is known what it would remove.
-            enabled = forget?.busy != true && profile.serverLoaded,
-            onClick = onForget,
-        ) {
-            if (forget?.busy == true) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-        }
-    }
-}
 
 /**
  * "Battery · Android may stop tunnels · Fix", only while the app is not

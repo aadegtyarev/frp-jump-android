@@ -29,7 +29,7 @@ class SettingsLayoutTest {
             .map { it.groupValues[1].ifEmpty { "settings_profile_group" } }.toList()
         assertEquals(
             listOf("settings_tunnels", "settings_background", "settings_security", "settings_terminal", "assistant_title", "settings_mqtt",
-                "settings_appearance", "settings_profile_group", "settings_about"),
+                "settings_appearance", "settings_about"),
             groups,
         )
     }
@@ -40,15 +40,12 @@ class SettingsLayoutTest {
         assertEquals(
             listOf("setting_direct", "local_ports", "background_poll", "BatteryRow", "setting_app_lock", "setting_lock_after", "setting_hide_in_recents",
                 "ssh_keys", "terminal_history_rows", "setting_terminal_direct_input", "setting_terminal_keyboard_on_tap", "terminal_text_input", "assistant_title", "mqtt_ingress_title",
-                "mqtt_cache_title", "plugins_title", "language", "theme", "profiles", "ProfileGroup", "VersionRow", "licenses"),
+                "mqtt_cache_title", "plugins_title", "language", "theme", "profiles", "VersionRow", "licenses"),
             rows,
         )
-        val profile = main.substring(main.indexOf("private fun ProfileGroup"), main.indexOf("private fun BatteryRow"))
-        assertTrue("Name and colour, then Forget profile last", profile.indexOf("R.string.name_and_color") < profile.indexOf("R.string.forget_profile)"))
-        assertTrue("Forget profile is red with the log-out icon", profile.contains("labelColor = colors.error") && profile.contains("IconTile(LogOutGlyph, colors.errorContainer"))
+        assertEquals("one Profiles entry", 1, rows.count { it == "profiles" })
         assertTrue("the lock-after row stays conditional", mainBody.contains("if (settings.appLock) {"))
         assertTrue("the battery row stays conditional", mainBody.contains("if (!batteryExempt) {"))
-        assertTrue("the profile group stays conditional", mainBody.contains("profile?.let {"))
     }
 
     @Test fun `the Assistant screen has the master switch, then the setup, then the chat`() {

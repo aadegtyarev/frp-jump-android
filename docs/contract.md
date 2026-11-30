@@ -734,8 +734,7 @@ Settings are grouped by purpose, in this order: tunnels (direct connection, loca
 check, battery); security (unlock with fingerprint, lock after, hide in recents, SSH keys: the phone's and an imported one);
 terminal (history lines, direct input, text input); assistant (one row that opens the Assistant screen: the master switch,
 provider, tools, own instructions, limits, chat text size, open chat); MQTT (incoming messages, storage, plugins
-(scenario 12)); appearance (language, theme); the current profile (name and colour, then forget profile as the last, red
-row); about (version and update, components and licenses). Row labels are nouns or states, short and without a trailing
+(scenario 12)); appearance (language, theme); Profiles; about (version and update, components and licenses). Row labels are nouns or states, short and without a trailing
 period, each with its own icon; a long explanation shortened on a row lives in the screen or sheet the row opens.
 
 - Settings is a screen of the back stack, not a section of the bottom navigation: the gear in the Devices, Tunnels or Sessions header opens it, its top bar has a back arrow ("Back" / «Назад») and the title, and there is no bottom navigation over it.
@@ -744,8 +743,16 @@ period, each with its own icon; a long explanation shortened on a row lives in t
   SSH keys, the assistant's chat and provider, MQTT plugins, licenses and the rest) return to it on Back. Every in-app path into
   Settings (the update announcement's "Show", the chat's "Set up" while the assistant is off, which lands on the Assistant screen over Settings) opens this same screen.
 
-- "Forget profile": disconnects its tunnels, deletes the phone from that
-  server (offline: local wipe only), wipes its credentials and cached lists.
+- Profiles lists saved accounts with an Add profile action. Opening a profile
+  shows its own name, colour and Forget profile action. Switching the active
+  profile is explicit. Back from a profile or a cancelled Add returns to the
+  Profiles list. Forget uses the selected account's confirmation, and Back and
+  editing wait until the operation and its navigation finish. FRP disconnects
+  its tunnels and removes the phone from the server when reachable. WB Cloud
+  removes the local account and closes its connections. Both clear the profile's
+  credentials and cached lists. The list displays the result notice when a usable
+  profile remains. The existing connection or recovery route handles the last
+  profile or an unusable current profile.
 - SSH keys (Settings → Security → SSH keys): the phone's own ed25519 key and an optional imported one, each with its fingerprint and
   its public line (Copy and Share hand over the public line only). The phone key's private half stays in the app, sealed with the
   Keystore ([Stored on the phone](#stored-on-the-phone)). It leaves by one path only: «Выгрузить ключ…» / "Export key…", a strict,
