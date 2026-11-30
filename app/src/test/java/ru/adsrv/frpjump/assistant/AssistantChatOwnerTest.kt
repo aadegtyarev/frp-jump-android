@@ -616,6 +616,21 @@ class AssistantChatOwnerTest {
         assertEquals(listOf(b), h.owner.attachments.value)
     }
 
+    @Test fun `WB device context deduplicates exact controller and grants no reference`() {
+        val h = Harness()
+        val item = ru.adsrv.frpjump.assistant.chat.ChatAttachment("wb_device", "Boiler · WB-1 · Workshop",
+            profileId = "cloud", device = "Boiler", organizationId = "org", controllerId = "controller", serial = "WB-1", organization = "Workshop")
+        assertTrue(item.valid())
+        assertEquals(null, item.toolReference())
+        val renamed = item.copy(label = "New name", device = "New name")
+        val replaced = item.copy(controllerId = "other")
+        assertTrue(h.owner.attachAll(listOf(item, renamed, replaced)))
+        assertEquals(listOf(renamed, replaced), h.owner.attachments.value)
+        assertFalse(item.copy(serial = "").valid())
+        assertFalse(item.copy(organizationId = "").valid())
+        assertFalse(item.copy(controllerId = "").valid())
+    }
+
     @Test fun `same terminal number in a new incarnation remains distinct and saved entry refreshes`() {
         val h = Harness()
         val a = ru.adsrv.frpjump.assistant.chat.ChatAttachment("ssh_session", "same", profileId = "p", device = "d", sessionId = 1, reference = "[terminal:first]")

@@ -62,7 +62,7 @@ fun DevicesScreen(
     onProfiles: () -> Unit,
     onOpen: (String, String) -> Unit,
     onSettings: () -> Unit,
-    onAskAssistant: ((String, DeviceRow) -> Unit)? = null,
+    onAskAssistant: ((ru.adsrv.frpjump.assistant.chat.ChatAttachment) -> Unit)? = null,
     onCloudOpen: (String, String, DeviceRow) -> Unit = { _, _, _ -> },
 ) {
     SharedDevicesScreen(vm, profiles, onProfiles, onOpen, onSettings, onAskAssistant, onCloudOpen)
@@ -166,6 +166,7 @@ internal fun DeviceItem(device: DeviceRow, favorite: Boolean, onClick: (() -> Un
                 IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.more)) }
                 AppDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(text = { Text(favoriteLabel) }, onClick = { menu = false; onFavorite() })
+                    onAsk?.let { ask -> DropdownMenuItem(text = { Text(askLabel) }, onClick = { menu = false; ask() }) }
                     onEdit?.let { edit ->
                         DropdownMenuItem(text = { Text(stringResource(R.string.device_menu_label)) }, onClick = { menu = false; edit(true) })
                         DropdownMenuItem(text = { Text(stringResource(R.string.device_menu_icon)) }, onClick = { menu = false; edit(false) })
