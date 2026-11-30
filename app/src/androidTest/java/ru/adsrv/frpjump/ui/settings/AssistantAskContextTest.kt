@@ -221,6 +221,16 @@ class AssistantAskContextTest {
         assertTrue(!lastUser().contains("[tunnel:synthetic]")); assertTrue(lastUser().contains("[tunnel:other]"))
     }
 
+    @Test fun wbDeviceUsesDeviceLabelAndCanBeRemoved() {
+        val wb = ru.adsrv.frpjump.assistant.chat.ChatAttachment("wb_device", "Boiler · WB-1 · Workshop", profileId = "cloud",
+            device = "Boiler", organizationId = "org", controllerId = "controller", serial = "WB-1", organization = "Workshop")
+        swipeAsk(wb); loaded()
+        compose.onNodeWithText(context.getString(R.string.chat_context_device) + " · " + wb.label).assertExists()
+        compose.onNodeWithTag("chat_attachment_remove_0").performClick()
+        compose.waitUntil(WAIT) { owner.attachments.value.isEmpty() }
+        assertTrue(requests.isEmpty())
+    }
+
     @Test fun selectedTerminalTextIsRemovableContext() {
         val quote = ChatQuote.block("ls -l\ntotal 0", "[truncated]")!!
         swipeAsk(ru.adsrv.frpjump.assistant.chat.ChatAttachment("terminal_selection", "Terminal", quote = quote)); loaded()

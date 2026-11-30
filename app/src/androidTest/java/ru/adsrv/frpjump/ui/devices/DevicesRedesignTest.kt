@@ -124,7 +124,7 @@ class DevicesRedesignTest {
                 val list = ru.adsrv.frpjump.devices.DeviceList(state.devices, updatedAt = state.staleSince, stale = state.staleSince != null,
                     error = state.error, unreachable = state.unreachable, display = state.display)
                 SharedDevicesContent(listOf(CatalogProfile("work", list, state.favorites, null, null)), actions, listOf(profile), {},
-                    { p, d -> opened = p to d }, {}, { profile, device -> asked = profile to device.name }, { _, _, _ -> })
+                    { p, d -> opened = p to d }, {}, { item -> asked = item.profileId to item.device }, { _, _, _ -> })
             }
         }
         }

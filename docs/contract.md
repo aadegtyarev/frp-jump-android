@@ -253,7 +253,16 @@ file operations. See the [WB Files contract](files-contract.md#wb-cloud).
   goes on the line below. A device without a label shows
   the line as before.
 - Search matches the device name or label using NFC and Locale.ROOT case folding, and intersects independently with the online filter. While editing, it takes the header; Back, IME Search or leaving the field restores the controls and retains the query. Empty lists and no matches are distinct.
-- Favorites are stored locally in each profile's directory by exact device name, default empty, and are removed with the profile. Temporary absence from a device list does not remove them. Matching favorites appear first, without duplicated rows; a right swipe reveals the favorite action without executing it. The row menu and accessibility action offer the same toggle; save failures remain visible.
+- Favorites are stored locally in each profile's directory by exact FRP device
+  name or WB Cloud controller ID, default empty, and are removed with the
+  profile. Temporary absence from the list keeps the favorite. Matching
+  favorites appear first, without duplicated rows. A right swipe reveals the
+  favorite action without executing it. The row menu and accessibility action
+  offer the same toggle. Save failures remain visible.
+- A left swipe, row menu or accessibility action offers Ask Assistant on both
+  providers while enabled. The selected device goes to the shared chat draft.
+  WB Cloud context carries the controller's displayed name and exact profile,
+  organization, controller ID and serial as local metadata.
 - TalkBack reads a row as its name, the label, the state, and the icon's
   name («wb01, Щиток, гараж, Онлайн, Wiren Board»). The generic glyph is not
   read out.

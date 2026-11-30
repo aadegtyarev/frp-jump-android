@@ -47,7 +47,7 @@ import ru.adsrv.frpjump.ui.profiles.ProfileItem
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SharedDevicesScreen(vm: DevicesViewModel, profiles: List<ProfileItem>, onProfiles: () -> Unit,
-    onOpen: (String, String) -> Unit, onSettings: () -> Unit, onAsk: ((String, DeviceRow) -> Unit)?,
+    onOpen: (String, String) -> Unit, onSettings: () -> Unit, onAsk: ((ru.adsrv.frpjump.assistant.chat.ChatAttachment) -> Unit)?,
     onCloudOpen: (String, String, DeviceRow) -> Unit) {
     val parts by vm.catalogProfiles.collectAsStateWithLifecycle()
     val notice by vm.notice.collectAsStateWithLifecycle()
@@ -59,7 +59,7 @@ internal fun SharedDevicesScreen(vm: DevicesViewModel, profiles: List<ProfileIte
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SharedDevicesContent(parts: List<CatalogProfile>, actions: CatalogActions, profiles: List<ProfileItem>, onProfiles: () -> Unit,
-    onOpen: (String, String) -> Unit, onSettings: () -> Unit, onAsk: ((String, DeviceRow) -> Unit)?,
+    onOpen: (String, String) -> Unit, onSettings: () -> Unit, onAsk: ((ru.adsrv.frpjump.assistant.chat.ChatAttachment) -> Unit)?,
     onCloudOpen: (String, String, DeviceRow) -> Unit, snackbar: SnackbarHostState = remember { SnackbarHostState() }) {
     val lifecycle = LocalLifecycleOwner.current
     val coroutine = rememberCoroutineScope()
@@ -197,7 +197,10 @@ internal fun SharedDevicesContent(parts: List<CatalogProfile>, actions: CatalogA
                         items(shown, key = { "$key/${it.name}" }) { device ->
                             CatalogDevice(device, device.name in part!!.favorites, part.devices?.display == true, openRow, rowKey = "$key/${device.name}",
                                 onOpen = { if (actions.ownsDevice(profile.id, device.name)) onOpen(profile.id, device.name) }, onFavorite = { actions.toggleFavorite(profile.id, device.name) { error -> if (error != null) coroutine.launch { snackbar.showSnackbar(error) } } },
-                                onEdit = { editing = Triple(profile.id, device, it) }, onAsk = onAsk?.let { ask -> { if (actions.ownsDevice(profile.id, device.name)) ask(profile.id, device) } })
+                                onEdit = { editing = Triple(profile.id, device, it) }, onAsk = onAsk?.let { ask -> { if (actions.ownsDevice(profile.id, device.name)) {
+                                    val name = ru.adsrv.frpjump.ui.connections.profileLabel(profile.id, profiles.associate { it.id to it.name })
+                                    ask(ru.adsrv.frpjump.assistant.chat.ChatAttachment("device", "${device.name}${device.label?.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()} · $name".take(256), profileId = profile.id, device = device.name))
+                                } } })
                         }
                     }
                 } else if (cloud == null) {
@@ -226,11 +229,19 @@ internal fun SharedDevicesContent(parts: List<CatalogProfile>, actions: CatalogA
                         if (open && selected) {
                             val rows = visibleDevices(view.controllers.orEmpty(), if (org.name.contains(query, ignoreCase = true)) "" else query, online, part.favorites)
                             items(rows, key = { "$key/${it.name}/${it.serialNumber}" }) { device ->
-                                CatalogDevice(device, device.name in part.favorites, false, openRow, rowKey = "$key/${device.name}", onOpen = {
-                                    val latest = cloud.view.value
-                                    if (actions.liveCatalog(profile.id) === cloud && latest.selected?.id == org.id && device.serialNumber != null &&
-                                        latest.controllers.orEmpty().any { it.name == device.name && it.serialNumber == device.serialNumber }) onCloudOpen(profile.id, org.id, device)
-                                }, onFavorite = { if (actions.liveCatalog(profile.id) === cloud && cloud.view.value.selected?.id == org.id) actions.toggleFavorite(profile.id, device.name) { error -> if (error != null) coroutine.launch { snackbar.showSnackbar(error) } } }, onEdit = {}, onAsk = onAsk?.let { ask -> { if (actions.liveCatalog(profile.id) === cloud && cloud.view.value.selected?.id == org.id && cloud.view.value.controllers.orEmpty().any { it.name == device.name && it.serialNumber == device.serialNumber }) ask(profile.id, device) } })
+                                fun currentDevice() = currentCloudDevice(actions, profile.id, org.id, cloud, device)
+                                CatalogDevice(device, device.name in part.favorites, false, openRow, rowKey = "$key/${device.name}",
+                                    onOpen = { currentDevice()?.let { onCloudOpen(profile.id, org.id, it) } },
+                                    onFavorite = { currentDevice()?.let { actions.toggleFavorite(profile.id, it.name) { error -> if (error != null) coroutine.launch { snackbar.showSnackbar(error) } } } },
+                                    onEdit = {}, onAsk = onAsk?.let { ask -> { currentDevice()?.let { selected ->
+                                        val organization = cloud.view.value.selected?.name.orEmpty()
+                                        val name = selected.label?.takeIf { it.isNotBlank() } ?: selected.serialNumber.orEmpty()
+                                        val profileName = ru.adsrv.frpjump.ui.connections.profileLabel(profile.id, profiles.associate { it.id to it.name })
+                                        val label = listOf(name, selected.serialNumber.orEmpty(), organization, profileName).filter { it.isNotBlank() }.distinct().joinToString(" · ")
+                                        ask(ru.adsrv.frpjump.assistant.chat.ChatAttachment("wb_device", label.take(256),
+                                            profileId = profile.id, device = name, organizationId = org.id, controllerId = selected.name,
+                                            serial = selected.serialNumber.orEmpty(), organization = organization))
+                                    } } })
                             }
                             if (view.error != null) item {
                                 Text(view.error.userText(), color = AppTheme.colors.error)
@@ -325,6 +336,16 @@ private fun CatalogHeading(name: String, source: String, profileColor: String, c
         Text(count, color = AppTheme.colors.muted)
         Icon(Icons.Filled.KeyboardArrowDown, null, tint = AppTheme.colors.muted, modifier = Modifier.size(20.dp).rotate(if (open) 180f else 0f))
     }
+}
+
+/** A controller action only targets the same runtime, selected organization and device incarnation. */
+internal fun currentCloudDevice(actions: CatalogActions, profile: String, organization: String,
+    cloud: ru.adsrv.frpjump.wbcloud.WbCatalog, device: DeviceRow): DeviceRow? {
+    val serial = device.serialNumber ?: return null
+    if (actions.liveCatalog(profile) !== cloud) return null
+    val latest = cloud.view.value
+    if (latest.reauthentication || latest.selected?.id != organization) return null
+    return latest.controllers.orEmpty().firstOrNull { it.name == device.name && it.serialNumber == serial }
 }
 
 @Composable

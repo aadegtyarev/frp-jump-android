@@ -379,10 +379,7 @@ fun AppNav() {
                             nav.requestTunnelScope(arrayListOf("wb", profile, organization, row.name, serial))
                         }
                     },
-                    onAskAssistant = if (assistantEnabledNow(app)) ({ profile, device ->
-                        val name = ru.adsrv.frpjump.ui.connections.profileLabel(profile, profiles.associate { it.id to it.name })
-                        nav.askAttachment(app, ru.adsrv.frpjump.assistant.chat.ChatAttachment("device", "${device.name}${device.label?.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()} · $name".take(256), profileId = profile, device = device.name))
-                    }) else null,
+                    onAskAssistant = if (assistantEnabledNow(app)) ({ item -> nav.askAttachment(app, item) }) else null,
                 )
             }
             if (sheet) ProfileListSheet(profilesVm, nav, app, onDismiss = { sheet = false })
