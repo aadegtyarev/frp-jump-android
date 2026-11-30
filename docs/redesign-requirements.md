@@ -10,7 +10,7 @@ The numbered redesign rules live in the root [AGENTS.md](../AGENTS.md#redesign-r
 
 **Rule 3.** State and operations remain owned by existing layers, under the [operations surface contract](contracts/surfaces/operations.md). UI and LLM tools consume shared operations and state where already provided; UI owns presentation, selection, navigation and feedback. The assistant receives only already permitted tools and data; references do not grant authority or introduce credentials, data access or capabilities.
 
-**Rule 4.** Each decision or rule has one authoritative owner. Extract shared logic with the same semantics into reusable functions or modules at that owning layer, and have callers consume them rather than duplicate it across layers. Keep UI- and LLM-specific concerns out of shared logic. Moving a control or adding bulk actions must not create another execution path.
+**Rule 4.** Each decision or rule has one authoritative owner. Extract shared logic with the same semantics into reusable functions or modules at that owning layer, and have callers consume them rather than duplicate it across layers. Keep UI- and LLM-specific concerns out of shared logic. Moving a control or adding bulk actions must not create another execution path. Provider capabilities and operations supply one shared screen and shared components.
 
 **Rule 5.** Favor fast delivery and readable, compact code following existing architecture and APIs. Handle realistic failures and preserve contract and security invariants; avoid speculative fallbacks, abstractions and defenses for impossible or unsupported cases. This does not reduce required checks or widen scope.
 

@@ -170,13 +170,16 @@ internal fun WbTunnelsContent(scope: WbDeviceScope, row: DeviceRow?, query: Stri
         val matchedServices = services.filter { deviceMatches || ru.adsrv.frpjump.devices.searchMatches(it.displayName, search) || ru.adsrv.frpjump.devices.searchMatches(it.port.toString(), search) || webMatches }
         if (!sshMatches && !webMatches && matchedServices.isEmpty()) Text(stringResource(R.string.connections_no_match, search), color = colors.muted,
             modifier = Modifier.semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite })
-        if (sshMatches) ConnectionCardSurface(active = false, modifier = Modifier.fillMaxWidth().testTag("wb_ssh_card")) {
-            Column(Modifier.padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 2.dp)) {
-                Text(stringResource(R.string.kind_ssh), fontSize = 17.sp)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = onTerminal, enabled = enabled, modifier = Modifier.testTag("wb_terminal")) { Icon(TerminalGlyph, null); Spacer(Modifier.width(8.dp)); Text(stringResource(R.string.terminal)) }
+        if (sshMatches) {
+            val label = stringResource(R.string.terminal)
+            ConnectionCardSurface(active = false, modifier = Modifier.fillMaxWidth().testTag("wb_ssh_card").connectionCardActivation(enabled, label, onTerminal)) {
+            ConnectionCardLayout(showActions = true, dimmed = !enabled,
+                header = { ConnectionCardTitle(androidx.compose.ui.text.AnnotatedString(stringResource(R.string.kind_ssh)), modifier = Modifier.weight(1f).padding(vertical = 8.dp), color = colors.ink) },
+                body = { },
+                actions = {
+                    ConnectionActionLink(label, TerminalGlyph, stringResource(R.string.main_action_named, label, stringResource(R.string.kind_ssh)), true, enabled, "wb_terminal", onTerminal)
                     IconButton(onClick = onFiles, enabled = enabled, modifier = Modifier.testTag("wb_files")) { Icon(FolderGlyph, stringResource(R.string.files), tint = if (enabled) colors.accent else colors.muted) }
-                }
+                })
             }
         }
         if (webLoading) Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(20.dp)); TextButton(onClick = onCancel) { Text(stringResource(R.string.cancel)) } }
@@ -191,13 +194,11 @@ internal fun WbTunnelsContent(scope: WbDeviceScope, row: DeviceRow?, query: Stri
 @Composable
 private fun WbWebCard(title: String, detail: String?, cardTag: String, actionTag: String, enabled: Boolean, onOpen: () -> Unit) {
     val colors = AppTheme.colors
-    ConnectionCardSurface(active = false, modifier = Modifier.fillMaxWidth().testTag(cardTag)) {
-        Column(Modifier.padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 2.dp)) {
-            Text(title, fontSize = 17.sp, color = colors.ink)
-            if (detail != null) Text(detail, color = colors.muted, fontSize = 13.sp)
-            TextButton(onClick = onOpen, enabled = enabled, modifier = Modifier.testTag(actionTag)) {
-                Icon(GlobeGlyph, null); Spacer(Modifier.width(8.dp)); Text(stringResource(R.string.open))
-            }
-        }
+    val label = stringResource(R.string.open)
+    ConnectionCardSurface(active = false, modifier = Modifier.fillMaxWidth().testTag(cardTag).connectionCardActivation(enabled, label, onOpen)) {
+        ConnectionCardLayout(showActions = true, dimmed = !enabled,
+            header = { ConnectionCardTitle(androidx.compose.ui.text.AnnotatedString(title), modifier = Modifier.weight(1f).padding(vertical = 8.dp), color = colors.ink) },
+            body = { if (detail != null) Text(detail, color = colors.muted, fontSize = 14.sp) },
+            actions = { ConnectionActionLink(label, GlobeGlyph, stringResource(R.string.main_action_named, label, title), true, enabled, actionTag, onOpen) })
     }
 }

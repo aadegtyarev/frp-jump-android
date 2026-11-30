@@ -20,6 +20,10 @@ import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import ru.adsrv.frpjump.R
+import ru.adsrv.frpjump.connections.Connection
+import ru.adsrv.frpjump.connections.LocalPortContext
+import ru.adsrv.frpjump.ports.PortKind
 import ru.adsrv.frpjump.devices.DeviceRow
 import ru.adsrv.frpjump.settings.ThemeMode
 import ru.adsrv.frpjump.ui.AppTheme
@@ -77,6 +81,28 @@ class WbServiceFormTest {
         assertEquals(8081 to "Dashboard", saved)
         assertEquals(1, opened)
     }
+    @Test fun frpSheetStartsWithSshAndSavesWithConnectNow() {
+        var saved: Connection? = null
+        var connectNow = false
+        compose.setContent {
+            FrpJumpTheme(mode = ThemeMode.DARK) {
+                Box(Modifier.fillMaxSize().background(AppTheme.colors.ground)) {
+                    ConnectionSheet("Boiler", null, false, emptyList(), LocalPortContext("profile"),
+                        onSave = { connection, connect, done -> saved = connection; connectNow = connect; done(null) },
+                        onDismiss = {})
+                }
+            }
+        }
+        val fields = compose.onAllNodes(hasSetTextAction())
+        fields[0].assert(hasText("22"))
+        capture("frp-tunnel-form")
+        compose.onNodeWithText(compose.activity.getString(R.string.save)).performScrollTo().performClick()
+        assertEquals(PortKind.SSH, saved?.kind)
+        assertEquals(22, saved?.port)
+        assertEquals(ru.adsrv.frpjump.ssh.SshLogin.DEFAULT_USER, saved?.sshUser)
+        assertEquals(true, connectNow)
+    }
+
     private fun capture(name: String) {
         compose.waitForIdle(); SystemClock.sleep(700)
         val image = checkNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())

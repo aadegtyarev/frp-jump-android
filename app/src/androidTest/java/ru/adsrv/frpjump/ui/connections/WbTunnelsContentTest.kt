@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -44,4 +45,30 @@ class WbTunnelsContentTest {
         compose.onNodeWithText(compose.activity.getString(R.string.cancel)).assertIsDisplayed().performClick()
         assertEquals("cancel", action)
     }
+    @Test fun cardAndPrimaryActionUseSameCallbackAndOfflineDisablesBoth() {
+        var online by mutableStateOf(true)
+        var terminals = 0
+        var opens = 0
+        compose.setContent {
+            FrpJumpTheme {
+                WbTunnelsContent(WbDeviceScope("profile", "org", "controller", "WB-1"),
+                    DeviceRow("controller", online, null, false, label = "Boiler", serialNumber = "WB-1"), "",
+                    onWeb = { opens++ }, onTerminal = { terminals++ }, onFiles = {})
+            }
+        }
+        compose.onNodeWithTag("wb_ssh_card").performClick()
+        compose.onNodeWithTag("wb_terminal").performClick()
+        compose.onNodeWithTag("wb_web_card").performClick()
+        compose.onNodeWithTag("wb_web").performClick()
+        assertEquals(2, terminals)
+        assertEquals(2, opens)
+        compose.runOnIdle { online = false }
+        compose.onNodeWithTag("wb_ssh_card").assertIsNotEnabled()
+        compose.onNodeWithTag("wb_terminal").assertIsNotEnabled()
+        compose.onNodeWithTag("wb_web_card").assertIsNotEnabled()
+        compose.onNodeWithTag("wb_web").assertIsNotEnabled()
+        assertEquals(2, terminals)
+        assertEquals(2, opens)
+    }
+
 }

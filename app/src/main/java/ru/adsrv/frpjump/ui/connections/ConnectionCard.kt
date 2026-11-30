@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -53,6 +54,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
@@ -158,8 +160,8 @@ fun ConnectionCard(
             // while a long press still opens its menu (TalkBack has "⋮" for it).
             .then(
                 if (tapEnabled || revealed) {
-                    Modifier.combinedClickable(
-                        onClickLabel = if (revealed) null else cardTapLabel(row, sessions),
+                    Modifier.connectionCardActivation(
+                        enabled = true, label = if (revealed) null else cardTapLabel(row, sessions),
                         onClick = { if (revealed) onCloseReveal() else actions.tap(row) },
                         onLongClick = whenOpen { if (onSelect != null) onSelect() else if (hasMenu(row)) onMenu(true) },
                     )
@@ -170,23 +172,17 @@ fun ConnectionCard(
                 },
             ),
     ) {
-        Column {
-            val link = up && !busy
-            Row(
-                Modifier.padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = if (link || assistant != null) 0.dp else 4.dp),
-                verticalAlignment = Alignment.Top,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
+        val link = up && !busy
+        ConnectionCardLayout(showActions = link || assistant != null, dimmed = unreachable,
+            header = {
                 Column(Modifier.weight(1f).alpha(if (unreachable) DIMMED else 1f).padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     val shownTitle = title ?: if (row.saved) kindLabel(c.kind) else rowName(row)
                     val favoriteSpoken = stringResource(R.string.favorite_spoken)
-                    Text(
+                    ConnectionCardTitle(
                         buildAnnotatedString {
                             append(shownTitle)
                             if (favorite && deviceName == null) withStyle(SpanStyle(color = colors.muted, fontSize = 14.sp, fontWeight = FontWeight.Normal)) { append(" ★") }
                         },
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.SemiBold,
                         modifier = if (favorite) Modifier.clearAndSetSemantics { contentDescription = "$shownTitle, $favoriteSpoken" } else Modifier,
                     )
                     deviceName?.let { Text(it, fontSize = 13.sp, color = colors.muted) }
@@ -211,8 +207,7 @@ fun ConnectionCard(
                         ConnectionMenu(menuOpen, row, actions, onDismiss = { onMenu(false) })
                     }
                 }
-            }
-            Column(Modifier.fillMaxWidth().alpha(if (unreachable) DIMMED else 1f).padding(start = 14.dp, end = 14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            }, body = {
                 Text(details(row, sshMethod, withKind = title != null || !row.saved), fontSize = 14.sp, color = colors.muted)
             // State and address on one line, in the body font with tabular digits; where both do not fit, the address goes to its own line
             // with no dot (the dot belongs to the address, [InlineFlow] never leaves it at a line end), and the sessions pill after them.
@@ -243,15 +238,7 @@ fun ConnectionCard(
                 SessionKeys(sessions)
             }
                 problemOf(row)?.let { Text(it, color = colors.error, fontSize = 14.sp) }
-            }
-            if (link || assistant != null) {
-                // The main action as a link on the left, the assistant's mark on the right; at a large font they wrap, the link first.
-                FlowRow(
-                    Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(0.dp),
-                    itemVerticalAlignment = Alignment.CenterVertically,
-                ) {
+            }, actions = {
                     if (link) MainActionLink(row, sessions, name, whenOpen { actions.main(row) })
                     if (link && row.saved && c.kind == PortKind.SSH) {
                         IconButton(onClick = whenOpen { actions.files(row) }, modifier = Modifier.testTag("card_files")) {
@@ -261,10 +248,34 @@ fun ConnectionCard(
                     if (assistant != null) {
                         AssistantMarkLine(row, name, assistant, onForgetAssistant, revealed, onCloseReveal) { text -> context.notice(text, NoticeKind.DONE) }
                     }
-                }
-            }
-        }
+            })
     }
+}
+
+/** The same primary card action, with an optional provider-supported long press. */
+@OptIn(ExperimentalFoundationApi::class)
+internal fun Modifier.connectionCardActivation(enabled: Boolean, label: String?, onClick: () -> Unit, onLongClick: (() -> Unit)? = null): Modifier =
+    combinedClickable(enabled = enabled, onClickLabel = label, onClick = onClick, onLongClick = onLongClick)
+
+/** Shared title, controls, details and actions for each provider. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun ConnectionCardLayout(showActions: Boolean, dimmed: Boolean = false,
+    header: @Composable RowScope.() -> Unit, body: @Composable () -> Unit, actions: @Composable () -> Unit) {
+    Column {
+        Row(Modifier.padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = if (showActions) 0.dp else 4.dp),
+            verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(4.dp), content = header)
+        Column(Modifier.fillMaxWidth().alpha(if (dimmed) DIMMED else 1f).padding(start = 14.dp, end = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)) { body() }
+        if (showActions) FlowRow(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(0.dp),
+            itemVerticalAlignment = Alignment.CenterVertically) { actions() }
+    }
+}
+
+@Composable
+internal fun ConnectionCardTitle(text: AnnotatedString, modifier: Modifier = Modifier, color: Color = Color.Unspecified) {
+    Text(text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = color, modifier = modifier)
 }
 
 /** The shared card surface for saved FRP and WB Cloud services. */
@@ -303,7 +314,6 @@ private fun mainGlyph(row: ConnectionRow): ImageVector? =
  */
 @Composable
 private fun MainActionLink(row: ConnectionRow, sessions: SessionCount, name: String, onClick: () -> Unit) {
-    val colors = AppTheme.colors
     val spoken = stringResource(R.string.main_action_named, mainActionLabel(row, sessions), name)
     val copies = !row.saved || row.connection.kind == PortKind.TCP
     val label = when {
@@ -311,22 +321,21 @@ private fun MainActionLink(row: ConnectionRow, sessions: SessionCount, name: Str
         row.connection.kind == PortKind.MQTT -> kindLabel(PortKind.MQTT)
         else -> mainActionLabel(row, sessions)
     }
-    val glyph = mainGlyph(row)
-    Row(
-        Modifier
-            .testTag("card_main")
-            .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .clickable(role = Role.Button, onClick = onClick)
-            .semantics { contentDescription = spoken }
-            .padding(end = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        // In sp: the glyph keeps its size beside the text.
-        if (glyph != null) Icon(glyph, contentDescription = null, tint = colors.accent, modifier = Modifier.size(with(LocalDensity.current) { 18.sp.toDp() }))
-        // No-break space: the chevron stays with its word.
-        Text(if (copies) label else "$label\u00A0\u203A", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.accent, modifier = Modifier.weight(1f, fill = false))
+    ConnectionActionLink(label, mainGlyph(row), spoken, !copies, true, "card_main", onClick)
+
+}
+
+@Composable
+internal fun ConnectionActionLink(label: String, glyph: ImageVector?, spoken: String, chevron: Boolean,
+    enabled: Boolean, tag: String, onClick: () -> Unit) {
+    val colors = AppTheme.colors
+    Row(Modifier.testTag(tag).heightIn(min = 48.dp).clip(RoundedCornerShape(8.dp))
+        .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+        .semantics { contentDescription = spoken }.padding(end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (glyph != null) Icon(glyph, null, tint = if (enabled) colors.accent else colors.muted, modifier = Modifier.size(with(LocalDensity.current) { 18.sp.toDp() }))
+        Text(if (chevron) "$label\u00A0\u203A" else label, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+            color = if (enabled) colors.accent else colors.muted, modifier = Modifier.weight(1f, fill = false))
     }
 }
 
