@@ -101,6 +101,14 @@ class SettingsR39Test {
         FrpJumpTheme(mode) { Surface(Modifier.fillMaxSize(), color = AppTheme.colors.ground) { SettingsScreen(vm, profile, null, {}, {}, onBack = null, onAssistant = {}) } }
     }
 
+    @Test fun profilesEntryOpensManagement() {
+        var opened = 0
+        val vm = model(assistantOn = false)
+        compose.setContent { FrpJumpTheme { SettingsScreen(vm, profile, null, {}, {}, onBack = null, onAssistant = {}, onProfiles = { opened++ }) } }
+        compose.onNodeWithTag("settings_profiles").performScrollTo().performClick()
+        assertEquals(1, opened)
+    }
+
     private fun top(tag: String) = compose.onNodeWithTag(tag).fetchSemanticsNode().positionInRoot.y
 
     @Test fun assistantScreenHasItsRowsInOrderAndBackReturnsToSettings() {

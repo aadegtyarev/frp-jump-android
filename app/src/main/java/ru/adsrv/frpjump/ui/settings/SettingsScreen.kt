@@ -158,6 +158,7 @@ fun SettingsScreen(
     onBack: (() -> Unit)?,
     /** Opens the Assistant settings screen. */
     onAssistant: () -> Unit,
+    onProfiles: () -> Unit = {},
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
@@ -402,6 +403,9 @@ fun SettingsScreen(
                 onClick = { open = Open.THEME },
                 value = themeLabel(settings.theme),
             )
+        }
+        Group(stringResource(R.string.profiles)) {
+            SettingRow(tile = { IconTile(UserGlyph) }, label = stringResource(R.string.profiles), onClick = onProfiles, modifier = Modifier.testTag("settings_profiles")) { Chevron() }
         }
         profile?.let {
             ProfileGroup(

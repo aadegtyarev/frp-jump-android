@@ -128,8 +128,8 @@ class ConnectionsViewModel(private val app: FrpJumpApp) : ViewModel() {
     /** Refresh only the selected WB organization; never switch a catalog as a side effect. */
     suspend fun pullCloud(scope: WbDeviceScope) {
         val catalog = app.profiles.runtime(scope.profile)?.cloud ?: return
-        if (app.profiles.state.value.index.current != scope.profile || catalog.view.value.selected?.id != scope.organization) return
-        catalog.refreshController(scope.organization, scope.name, scope.serial) { app.profiles.state.value.index.current == scope.profile }
+        if (app.profiles.runtime(scope.profile)?.cloud !== catalog || catalog.view.value.selected?.id != scope.organization) return
+        catalog.refreshController(scope.organization, scope.name, scope.serial) { app.profiles.runtime(scope.profile)?.cloud === catalog }
     }
 
     /** A profile's connections, for the sheet's name check. */

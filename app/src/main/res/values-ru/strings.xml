@@ -1790,4 +1790,5 @@
     <string name="wb_forget_password">Забыть сохранённый пароль</string>
     <string name="wb_save_failed">Не удалось сохранить данные входа.</string>
     <string name="wb_forget_failed">Не удалось забыть пароль.</string>
+    <string name="devices_group_filter">Группы</string>
 </resources>

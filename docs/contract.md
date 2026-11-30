@@ -144,14 +144,14 @@ local activation or a failed activation leaves the current profile selected.
 Sign-in feedback distinguishes rejected credentials, service errors, account
 verification and local activation failures without displaying provider responses.
 
-Devices starts with the available organizations. Opening an organization
-loads its controller list in pages. Back returns to the organization list.
-Search covers names and serial numbers in the selected organization, and
-the online filter uses only that organization's controllers. A controller
-keeps its app identity across display changes. Show a count on an organization
-when the provider has already supplied it. Distinguish offline or stale catalog
-data from expired credentials. Losing access removes the affected catalog
-records from the shared projection.
+Devices shows cloud organizations in the shared catalog. Opening an
+organization loads its controllers in pages. Back collapses the open
+organization without leaving Devices. Search and the online filter cover
+its full controller list, including controllers on later pages. A controller
+keeps its app identity across display changes. Show the count when the
+provider has supplied it. Distinguish offline or stale catalog data from
+expired credentials. Losing access removes the affected catalog records
+from the shared projection.
 
 Cloud profiles supply inventory to the shared profile information operation.
 Tapping a controller opens Tunnels filtered to that profile, organization and
@@ -193,10 +193,15 @@ file operations. See the [WB Files contract](files-contract.md#wb-cloud).
 
 ### 2. Switching profiles
 
-- Devices shows one profile at a time. The FRP header offers the profile switcher, search, an online count and toggle, and Settings. The online count and filter use the profile's last known device state. Stale information remains identified. Tunnel management is on Tunnels.
-- The visible FRP profile polls every 2 s while the app is open. Other FRP profiles
-  poll only while they have tunnels up, at the background interval. WB Cloud
-  loads its organization and controller lists on entry or refresh.
+- Devices groups FRP devices by profile and WB Cloud controllers by
+  organization. Its shared header offers search, a group filter, an online
+  count and toggle, and Settings. Opening a group or device does not change
+  the active profile. Manage profiles from Settings. Tunnel management is on
+  Tunnels.
+- The active FRP profile polls every 2 s while Devices is visible. Other
+  FRP profiles load when the catalog is opened and poll at the background
+  interval while they have tunnels up. WB Cloud loads organization names
+  first and loads controller pages only within expanded organizations.
 - "Tunnels" and the notification show tunnels of all profiles, each
   marked with its profile colour.
 - Loading prepares every runtime before publishing the batch. Polling,

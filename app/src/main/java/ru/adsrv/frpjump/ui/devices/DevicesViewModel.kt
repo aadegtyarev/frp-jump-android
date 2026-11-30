@@ -2,15 +2,12 @@ package ru.adsrv.frpjump.ui.devices
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -24,60 +21,64 @@ import ru.adsrv.frpjump.ui.userMessage
 import ru.adsrv.frpjump.FrpJumpApp
 import ru.adsrv.frpjump.devices.DeviceSource
 import ru.adsrv.frpjump.devices.DeviceList
-import ru.adsrv.frpjump.devices.DeviceRow
 import ru.adsrv.frpjump.session.Notice
-import ru.adsrv.frpjump.errors.DomainError
-import java.time.Instant
 
-data class DevicesUiState(
-    /** Null until the first answer or the cached list. */
-    val profile: String? = null,
-    val devices: List<DeviceRow>? = null,
-    val display: Boolean = false,
-    val refreshing: Boolean = false,
-    val favorites: Set<String> = emptySet(),
-    val error: DomainError? = null,
-    /** Set once a refresh of an old list failed: when the server last answered. */
-    val staleSince: Instant? = null,
-    /** The failure is the network, not the server. */
-    val unreachable: Boolean = false,
+data class CatalogProfile(
+    val id: String,
+    val devices: DeviceList?,
+    val favorites: Set<String>,
+    val cloud: ru.adsrv.frpjump.wbcloud.WbCatalog?,
+    val cloudView: ru.adsrv.frpjump.wbcloud.WbCatalogView?,
 )
 
-/**
- * The current profile's devices; switching profiles shows the other
- * profile's list at once (its cached one until its server answers). The
- * list itself is polled by the profile ([ru.adsrv.frpjump.session.Poller])
- * while it is shown.
- */
-class DevicesViewModel(private val app: FrpJumpApp) : ViewModel() {
-    private val directory: StateFlow<DeviceSource?> = app.profiles.state.map { it.current?.devices }
-        .distinctUntilChanged()
-        .stateIn(viewModelScope, SharingStarted.Eagerly, app.profiles.current?.devices)
-    val cloud = app.profiles.state.map { state -> state.current?.cloud?.let { state.current!!.id to it } }
-        .distinctUntilChanged().stateIn(viewModelScope, SharingStarted.Eagerly, app.profiles.current?.let { r -> r.cloud?.let { r.id to it } })
-    suspend fun loadCloudFiltered(catalog: ru.adsrv.frpjump.wbcloud.WbCatalog) {
-        catalog.view.first { !it.loading }
-        while (true) {
-            val before = catalog.view.value.nextPage ?: break
-            catalog.more()
-            if (catalog.view.value.nextPage == before) break
+internal interface CatalogActions {
+    fun liveCatalog(id: String): ru.adsrv.frpjump.wbcloud.WbCatalog?
+    suspend fun startCatalog(id: String, cloud: ru.adsrv.frpjump.wbcloud.WbCatalog)
+    suspend fun pullCatalog()
+    fun shown(visible: Boolean)
+    fun ownsDevice(profile: String, device: String): Boolean
+    fun pullProfile(profile: String)
+    fun saveDisplay(profile: String, device: String, change: DisplayChange, done: (DisplayFailure?) -> Unit)
+    fun toggleFavorite(profile: String, device: String, done: (String?) -> Unit)
+}
+
+/** Shared Devices catalog; runtime owners retain inventory and favorites. */
+class DevicesViewModel(private val app: FrpJumpApp) : ViewModel(), CatalogActions {
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val catalogProfiles: StateFlow<List<CatalogProfile>> = app.profiles.state.flatMapLatest { state ->
+        val profiles = state.index.profiles.map { profile ->
+            val runtime = state.runtimes[profile.id]
+            if (runtime == null) flowOf(CatalogProfile(profile.id, null, emptySet(), null, null))
+            else combine(runtime.devices.state, runtime.deviceFavorites.favorites,
+                runtime.cloud?.view ?: flowOf(null)) { devices, favorites, cloudView ->
+                CatalogProfile(profile.id, devices, favorites, runtime.cloud, cloudView)
+            }
+        }
+        if (profiles.isEmpty()) flowOf(emptyList()) else combine(profiles) { it.toList() }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    override fun liveCatalog(id: String) = app.profiles.runtime(id)?.cloud
+
+    override suspend fun startCatalog(id: String, cloud: ru.adsrv.frpjump.wbcloud.WbCatalog) {
+        if (liveCatalog(id) === cloud && cloud.view.value.organizations == null) cloud.refreshOrganizations()
+    }
+
+    override fun ownsDevice(profile: String, device: String): Boolean =
+        app.profiles.runtime(profile)?.devices?.state?.value?.devices?.any { it.name == device } == true
+
+    override fun pullProfile(profile: String) {
+        val source = app.profiles.runtime(profile)?.devices ?: return
+        viewModelScope.launch { if (app.profiles.runtime(profile)?.devices === source) source.pull() }
+    }
+
+    override suspend fun pullCatalog() = kotlinx.coroutines.coroutineScope {
+        app.profiles.state.value.runtimes.values.forEach { runtime ->
+            launch { runtime.devices.pull() }
         }
     }
-    private val refreshing = MutableStateFlow(false)
 
     /** The list is on screen. */
     private var shown = false
-
-    @OptIn(ExperimentalCoroutinesApi::class)
-    private val favorites = app.profiles.state.flatMapLatest { state ->
-        val profile = state.index.current
-        state.current?.deviceFavorites?.favorites?.map { profile to it } ?: flowOf(profile to emptySet())
-    }
-
-    val state: StateFlow<DevicesUiState> =
-        combine(app.profileInformation.observe(), refreshing, favorites) { information, busy, favorite ->
-            devicesUiState(information, busy).copy(favorites = if (favorite.first == information.current) favorite.second else emptySet())
-        }.stateIn(viewModelScope, SharingStarted.Eagerly, DevicesUiState())
 
     /** A message left by the screen before (e.g. after "Forget profile"); shown once. */
     val notice: StateFlow<Notice?> = app.session.notice
@@ -85,35 +86,33 @@ class DevicesViewModel(private val app: FrpJumpApp) : ViewModel() {
     /** The pending notice if it is meant for this list, the current profile's; once. */
     fun takeNotice(): String? = app.profiles.state.value.index.current?.let(app.session::takeNotice)
 
+    private var activeSources = emptySet<DeviceSource>()
     init {
-        // A switch hands "wanted" over to the profile now shown.
         viewModelScope.launch {
-            var previous: DeviceSource? = null
-            directory.collect { now ->
-                // A pull of the profile left behind no longer spins on this one's list.
-                if (previous != null && previous != now) refreshing.value = false
-                previous?.want(this@DevicesViewModel, false)
-                previous = now
-                if (shown && now != null) want(now)
+            app.profiles.state.collect { state ->
+                reconcileSources(if (shown) state.runtimes.values.filter { it.cloud == null }.map { it.devices }.toSet() else emptySet())
             }
         }
     }
 
-    /** The list is on screen (or not): the poller fetches it only then. */
-    fun shown(visible: Boolean) {
-        shown = visible
-        val now = directory.value ?: return
-        if (visible) want(now) else now.want(this, false)
+    private fun reconcileSources(next: Set<DeviceSource>) {
+        (activeSources - next).forEach { it.want(this, false) }
+        (next - activeSources).forEach { devices ->
+            devices.want(this, true)
+            viewModelScope.launch { devices.refresh() }
+        }
+        activeSources = next
     }
 
-    private fun want(devices: DeviceSource) {
-        devices.want(this, true)
-        viewModelScope.launch { devices.refresh() }
+    /** Poll FRP inventories while the shared list is visible; cloud controllers remain lazy. */
+    override fun shown(visible: Boolean) {
+        shown = visible
+        reconcileSources(if (visible) app.profiles.state.value.runtimes.values.filter { it.cloud == null }.map { it.devices }.toSet() else emptySet())
     }
 
     /** Gone with its screen: the list is no longer wanted for it. */
     /** Saves display data through the selected profile's existing device directory. */
-    fun saveDisplay(profile: String, device: String, change: DisplayChange, done: (DisplayFailure?) -> Unit) {
+    override fun saveDisplay(profile: String, device: String, change: DisplayChange, done: (DisplayFailure?) -> Unit) {
         val runtime = app.profiles.runtime(profile) ?: return done(DisplayFailure.Other(ru.adsrv.frpjump.locale.Texts.get(ru.adsrv.frpjump.R.string.profile_gone)))
         viewModelScope.launch {
             val failure = try {
@@ -127,7 +126,7 @@ class DevicesViewModel(private val app: FrpJumpApp) : ViewModel() {
         }
     }
 
-    fun toggleFavorite(profile: String, device: String, done: (String?) -> Unit) {
+    override fun toggleFavorite(profile: String, device: String, done: (String?) -> Unit) {
         val runtime = app.profiles.runtime(profile) ?: return done(ru.adsrv.frpjump.locale.Texts.get(ru.adsrv.frpjump.R.string.profile_gone))
         viewModelScope.launch {
             val failure = try { withContext(Dispatchers.IO) { runtime.deviceFavorites.toggle(device) }; null }
@@ -137,32 +136,7 @@ class DevicesViewModel(private val app: FrpJumpApp) : ViewModel() {
     }
 
     override fun onCleared() {
-        directory.value?.want(this, false)
+        reconcileSources(emptySet())
     }
 
-    /** Pull to refresh: waits for a fetch already in flight rather than skipping. */
-    fun pull() {
-        val devices = directory.value ?: return
-        refreshing.value = true
-        viewModelScope.launch {
-            devices.pull()
-            refreshing.value = false
-        }
-    }
-}
-
-/** Current-profile presentation; the shared source has already applied Undo. */
-internal fun devicesUiState(information: ru.adsrv.frpjump.profiles.ProfileInformationState, busy: Boolean): DevicesUiState {
-    val part = information.profiles.firstOrNull { it.id == information.current }
-    val list = part?.devices ?: DeviceList()
-    return DevicesUiState(
-        profile = part?.id,
-        devices = list.devices,
-        display = list.display,
-        refreshing = busy,
-        error = list.error,
-        // A list restored at start is not a failure yet: no banner until a fetch fails.
-        staleSince = list.updatedAt.takeIf { list.stale && list.error != null },
-        unreachable = list.unreachable,
-    )
 }

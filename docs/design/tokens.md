@@ -12,6 +12,13 @@ The Settings gear aligns across all three normal headers at the same standard po
 
 Use the framed [SettingsGear](../../app/src/main/java/ru/adsrv/frpjump/ui/SectionHeader.kt) at the end of the Devices, Tunnels and Sessions headers. The 38 dp surface uses the card and outline colors and the 22 dp outlined gear uses the ink color. The touch target is 48 dp and the corner radius is 10 dp. The shared Settings destination returns to the invoking tab.
 
+## Devices catalog
+
+Use the standard header controls for search, group filter, online and
+Settings. Collapsible group headings show the profile colour, group name,
+source and a count when available. Use the same compact device rows for
+FRP profiles and WB Cloud organizations.
+
 ## WB Cloud controller services
 
 Opening a controller takes the owner to its Tunnels scope under the shared

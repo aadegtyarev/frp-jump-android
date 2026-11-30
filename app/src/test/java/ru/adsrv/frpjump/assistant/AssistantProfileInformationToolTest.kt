@@ -18,7 +18,6 @@ import ru.adsrv.frpjump.settings.*
 import ru.adsrv.frpjump.ssh.MemoryStorage
 import ru.adsrv.frpjump.store.SecretBox
 import ru.adsrv.frpjump.tunnel.*
-import ru.adsrv.frpjump.ui.devices.devicesUiState
 
 class AssistantProfileInformationToolTest {
     private val empty = buildJsonObject { }
@@ -132,7 +131,7 @@ class AssistantProfileInformationToolTest {
         assertEquals(kind("PROTOCOL_UPDATE_APP"), profile["tunnel_state"]!!.jsonObject["mismatch"])
         assertEquals(kind("SERVER_ERROR"), known["connection"]!!.jsonObject["error"])
         // The owner's screens keep the payload.
-        assertEquals(DomainError.Redirected(raw, raw), devicesUiState(state, false).error)
+        assertEquals(DomainError.Redirected(raw, raw), state.profiles.first { it.id == state.current }.devices?.error)
         assertEquals(DomainError.ServerError(raw), part.rows.single().error)
     }
     @Test fun `failed ordinary refresh is returned as stale known data not fresh success`() = runBlocking {
