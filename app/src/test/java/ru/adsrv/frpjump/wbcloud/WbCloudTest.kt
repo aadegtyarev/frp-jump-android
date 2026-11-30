@@ -101,6 +101,107 @@ class WbCloudTest {
         assertFalse(validWbWebUrl("", valid))
     }
 
+    @Test fun serviceOriginsRequireExactPortAndDedicatedHost() {
+        val kind = WbWebKind.ServicePort(8080)
+        assertTrue(validWbWebUrl("WB-001", "https://wb-001-8080.apps.wirenboard.cloud/a", kind))
+        for (url in listOf("http://wb-001-8080.apps.wirenboard.cloud/", "https://wb-001-08080.apps.wirenboard.cloud/", "https://wb-001-8081.apps.wirenboard.cloud/", "https://wb-001-8080.apps.wirenboard.cloud:444/", "https://wb-001-8080.apps.wirenboard.cloud.evil.invalid/", "https://x@wb-001-8080.apps.wirenboard.cloud/", "https://wb-001.http.wirenboard.cloud/")) {
+            assertFalse(url, validWbWebUrl("WB-001", url, kind))
+        }
+        for (port in listOf(0, 22, 80, 1883, 8883, 6720, 18883, 18884, 18885, 18886, 65536)) assertFalse(validWbServicePort(port))
+        assertTrue(validWbServicePort(8080))
+    }
+
+    @Test fun servicesUseCloudOwnerAndOneShotPost() = runBlocking {
+        val requests = mutableListOf<Request>()
+        val api = makeApi { request ->
+            requests += request
+            when {
+                request.url.encodedPath == "/api/v1/organizations/" -> 200 to """[{"id":"org","name":"Org"}]"""
+                request.url.encodedPath == "/api/v1/controllers/" -> 200 to """{"count":1,"next":null,"results":[{"id":"controller","serialNumber":"WB-1","isAgentOk":true}]}"""
+                request.method == "GET" && request.url.encodedPath.endsWith("/services/") -> 200 to """[{"id":"s1","port":8080,"name":"Dash","displayName":"Dash"}]"""
+                request.method == "POST" && request.url.encodedPath.endsWith("/services/") -> 201 to """{"id":"s2","port":8081,"name":"New","displayName":"New"}"""
+                request.url.encodedPath.endsWith("/tcp-tunnels/8081/") -> 200 to """{"tunnelRedirectUrl":"https://wb-1-8081.apps.wirenboard.cloud/"}"""
+                else -> 500 to "{}"
+            }
+        }
+        val session = WbSession(Memory(), Box(), api).apply { saveInitial(WbIdentity("one", "synthetic@example.invalid"), WbTokens("a", "r")) }
+        val catalog = WbCatalog(session, api)
+        catalog.refresh(); catalog.select(catalog.view.value.organizations!!.single())
+        assertEquals(listOf(8080), catalog.services("org", "controller", "WB-1") { true }.map { it.port })
+        val before = requests.size
+        try { catalog.addService("wrong", "controller", "WB-1", 8081, "New") { true }; fail() } catch (_: IllegalStateException) { }
+        assertEquals(before, requests.size)
+        val saved = catalog.addService("org", "controller", "WB-1", 8081, "New") { true }
+        assertEquals(8081, saved.port)
+        val mutation = requests.single { it.method == "POST" && it.url.encodedPath.endsWith("/services/") }
+        assertTrue(mutation.body!!.isOneShot())
+        val body = okio.Buffer().also { mutation.body!!.writeTo(it) }.readUtf8()
+        assertTrue(body.contains("\"port\":8081")); assertTrue(body.contains("\"name\":\"New\""))
+        val target = catalog.openWeb("profile", "WB-1", "Boiler", WbWebKind.ServicePort(8081))
+        assertEquals(WbWebKind.ServicePort(8081), target.kind)
+        assertEquals(1, requests.count { it.url.encodedPath.endsWith("/tcp-tunnels/8081/") })
+    }
+
+    @Test fun servicePostRefreshes401WithFreshOneShotRequest() = runBlocking {
+        val posts = mutableListOf<Request>()
+        val api = makeApi { request ->
+            when {
+                request.url.encodedPath == "/api/v1/organizations/" -> 200 to """[{"id":"org","name":"Org"}]"""
+                request.url.encodedPath == "/api/v1/controllers/" -> 200 to """{"count":1,"next":null,"results":[{"id":"controller","serialNumber":"WB-1","isAgentOk":true}]}"""
+                request.url.encodedPath.endsWith("/services/") -> {
+                    posts += request
+                    if (posts.size == 1) 401 to "{}" else 201 to """{"id":"s","port":8081,"name":"","displayName":"8081"}"""
+                }
+                request.url.encodedPath.contains("token/refresh") -> 200 to """{"access":"new","refresh":"next"}"""
+                else -> 500 to "{}"
+            }
+        }
+        val session = WbSession(Memory(), Box(), api).apply { saveInitial(WbIdentity("one", "synthetic@example.invalid"), WbTokens("old", "r")) }
+        val catalog = WbCatalog(session, api)
+        catalog.refresh(); catalog.select(catalog.view.value.organizations!!.single())
+        assertEquals(8081, catalog.addService("org", "controller", "WB-1", 8081, "") { true }.port)
+        assertEquals(listOf("Bearer old", "Bearer new"), posts.map { it.header("Authorization") })
+        assertTrue(posts.all { it.body!!.isOneShot() })
+        assertNotSame(posts[0].body, posts[1].body)
+    }
+
+    @Test fun serviceSaveRechecksOwnerAfterControllerConfirmation() = runBlocking {
+        var owner = true
+        var controllerRequests = 0
+        var posts = 0
+        val api = makeApi { request ->
+            when {
+                request.url.encodedPath == "/api/v1/organizations/" -> 200 to """[{"id":"org","name":"Org"}]"""
+                request.url.encodedPath == "/api/v1/controllers/" -> {
+                    controllerRequests++
+                    if (controllerRequests > 1) owner = false
+                    200 to """{"count":1,"next":null,"results":[{"id":"controller","serialNumber":"WB-1","isAgentOk":true}]}"""
+                }
+                else -> { posts++; 500 to "{}" }
+            }
+        }
+        val session = WbSession(Memory(), Box(), api).apply { saveInitial(WbIdentity("one", "synthetic@example.invalid"), WbTokens("a", "r")) }
+        val catalog = WbCatalog(session, api)
+        catalog.refresh(); catalog.select(catalog.view.value.organizations!!.single())
+        try { catalog.addService("org", "controller", "WB-1", 8081, "Panel") { owner }; fail() } catch (_: IllegalStateException) { }
+        assertEquals(0, posts)
+    }
+
+    @Test fun serviceListExpiredCredentialsSetCatalogReauthentication() = runBlocking {
+        val api = makeApi { request ->
+            when (request.url.encodedPath) {
+                "/api/v1/organizations/" -> 200 to """[{"id":"org","name":"Org"}]"""
+                "/api/v1/controllers/" -> 200 to """{"count":1,"next":null,"results":[{"id":"controller","serialNumber":"WB-1","isAgentOk":true}]}"""
+                else -> 401 to "{}"
+            }
+        }
+        val session = WbSession(Memory(), Box(), api).apply { saveInitial(WbIdentity("one", "synthetic@example.invalid"), WbTokens("a", "r")) }
+        val catalog = WbCatalog(session, api)
+        catalog.refresh(); catalog.select(catalog.view.value.organizations!!.single())
+        try { catalog.services("org", "controller", "WB-1") { true }; fail() }
+        catch (_: WbReauthenticationRequired) { assertTrue(catalog.view.value.reauthentication) }
+    }
+
     @Test fun secondFactorSignalIsSpecificAndErrorsAreSanitized() = runBlocking {
         val api = makeApi { 400 to """{"nonFieldErrors":["sensitive detail"]}""" }
         try { api.login("synthetic@example.invalid", "password-canary", null); fail() }

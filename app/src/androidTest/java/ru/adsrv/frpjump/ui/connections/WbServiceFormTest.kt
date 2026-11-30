@@ -1,0 +1,87 @@
+package ru.adsrv.frpjump.ui.connections
+
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.os.SystemClock
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.assertEquals
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import ru.adsrv.frpjump.devices.DeviceRow
+import ru.adsrv.frpjump.settings.ThemeMode
+import ru.adsrv.frpjump.ui.AppTheme
+import ru.adsrv.frpjump.ui.FrpJumpTheme
+import ru.adsrv.frpjump.wbcloud.WbService
+import java.io.File
+import java.util.Locale
+
+class WbServiceFormTest {
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+    private val args get() = InstrumentationRegistry.getArguments()
+    @Before fun display() {
+        val landscape = args.getString("composerOrientation") == "landscape"
+        compose.activityRule.scenario.onActivity { it.requestedOrientation = if (landscape) ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT }
+        val expected = if (landscape) Configuration.ORIENTATION_LANDSCAPE else Configuration.ORIENTATION_PORTRAIT
+        val until = SystemClock.uptimeMillis() + 5000
+        while (compose.activity.resources.configuration.orientation != expected && SystemClock.uptimeMillis() < until) SystemClock.sleep(50)
+        assertEquals(expected, compose.activity.resources.configuration.orientation)
+        args.getString("composerFontScale")?.toFloat()?.let { assertEquals(it, compose.activity.resources.configuration.fontScale, 0.01f) }
+        @Suppress("DEPRECATION")
+        compose.activity.resources.updateConfiguration(Configuration(compose.activity.resources.configuration).apply { setLocale(Locale.forLanguageTag(args.getString("chatLocale") ?: "en")) }, compose.activity.resources.displayMetrics)
+    }
+    @Test fun addAndOpenAreDistinctAndFormIsReachable() {
+        var editing by mutableStateOf(false)
+        var opened = 0
+        var saved: Pair<Int, String>? = null
+        val service = WbService("id", 8080, "Panel", "Panel")
+        compose.setContent {
+            FrpJumpTheme(mode = ThemeMode.DARK) {
+                Box(Modifier.fillMaxSize().background(AppTheme.colors.ground)) {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                    WbTunnelsContent(WbDeviceScope("profile", "org", "id", "WB-1"), DeviceRow("id", true, null, false, label = "Boiler", serialNumber = "WB-1"), "",
+                        onWeb = {}, onTerminal = {}, onFiles = {}, onProbe = {}, services = listOf(service),
+                        onAdd = { editing = true }, onService = { opened++ })
+                    }
+                    if (editing) WbServiceSheet("Boiler", listOf(service), false, false, false, true,
+                        onDismiss = { editing = false }, onSave = { port, name -> saved = port to name; editing = false }, onRefresh = {})
+                }
+            }
+        }
+        compose.onNodeWithTag("wb_service_open_8080").performScrollTo().performClick()
+        assertEquals(1, opened)
+        compose.onNodeWithTag("wb_add_service").performScrollTo().performClick()
+        compose.onNodeWithTag("wb_service_save").assertIsNotEnabled()
+        capture("wb-web-service-form")
+        val fields = compose.onAllNodes(hasSetTextAction())
+        fields[0].performTextInput("80")
+        compose.onNodeWithTag("wb_service_save").assertIsNotEnabled()
+        fields[0].performTextClearance()
+        fields[0].performTextInput("8081")
+        fields[1].performTextInput("Dashboard")
+        compose.onNodeWithTag("wb_service_save").performScrollTo().assertIsEnabled()
+        capture("wb-web-service-filled")
+        compose.onNodeWithTag("wb_service_save").performClick()
+        assertEquals(8081 to "Dashboard", saved)
+        assertEquals(1, opened)
+    }
+    private fun capture(name: String) {
+        compose.waitForIdle(); SystemClock.sleep(700)
+        val image = checkNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
+        val suffix = "${args.getString("chatLocale") ?: "en"}-${args.getString("composerOrientation") ?: "portrait"}-font${args.getString("composerFontScale") ?: "1.0"}"
+        File(compose.activity.getExternalFilesDir(null), "$name-$suffix.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        image.recycle()
+    }
+}

@@ -10,6 +10,8 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
+import okio.BufferedSink
 import okhttp3.RequestBody.Companion.toRequestBody
 import ru.adsrv.frpjump.agent.admitSideEffect
 import ru.adsrv.frpjump.agent.blockingCancellable
@@ -38,6 +40,11 @@ data class WbController(val id: String, val serialNumber: String, val descriptio
 private data class ControllerTunnelAccess(val tunnelRedirectUrl: String? = null)
 @Serializable
 data class WbControllerPage(val count: Int, val next: String? = null, val results: List<WbController>)
+
+@Serializable
+data class WbService(val id: String, val port: Int, val name: String = "", val displayName: String)
+@Serializable
+private data class WbServiceRequest(val port: Int, val name: String = "")
 
 /** Status only: neither server responses nor credentials enter UI or assistant errors. */
 class WbHttpException(val status: Int, val needsSecondFactor: Boolean = false, val validationError: Boolean = false) : Exception("WB Cloud HTTP $status")
@@ -95,9 +102,23 @@ class WbCloudApi internal constructor(
         return WireJson.decodeFromString(call(authorized(access, url).get().build()))
     }
 
+    suspend fun services(access: String, serial: String): List<WbService> =
+        WireJson.decodeFromString(call(authorized(access, "controllers", serial, "services").get().build()))
+
+    suspend fun addService(access: String, serial: String, port: Int, name: String): WbService =
+        WireJson.decodeFromString(call(authorized(access, "controllers", serial, "services")
+            .post(oneShot(WireJson.encodeToString(WbServiceRequest(port, name)).toRequestBody(JSON))).build()))
+
     suspend fun webUrl(access: String, serial: String, kind: WbWebKind = WbWebKind.HOME_UI): String? = WireJson.decodeFromString<ControllerTunnelAccess>(
         call(authorized(access, "controllers", serial, "tcp-tunnels", kind.service).post(ByteArray(0).toRequestBody(null)).build()),
     ).tunnelRedirectUrl
+
+    private fun oneShot(body: RequestBody): RequestBody = object : RequestBody() {
+        override fun contentType() = body.contentType()
+        override fun contentLength() = body.contentLength()
+        override fun isOneShot() = true
+        override fun writeTo(sink: BufferedSink) = body.writeTo(sink)
+    }
 
     private fun endpoint(vararg path: String): HttpUrl = origin.newBuilder().addPathSegments("api/v1")
         .apply { path.forEach { addPathSegment(it) }; addPathSegment("") }.build()

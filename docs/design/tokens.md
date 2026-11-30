@@ -23,5 +23,8 @@ FRP profiles and WB Cloud organizations.
 
 Opening a controller takes the owner to its Tunnels scope under the shared
 header. Built-in SSH and Web use the standard card surface. Log in through
-Terminal or Files on the SSH card and open HomeUI from the Web card. Keep
-progress and cancellation reachable when search filters either card.
+Terminal or Files on the SSH card and open HomeUI from the Web card. Cloud
+web services use the Web card layout with the service title and port. The
+controller's add button opens New web tunnel with a web service port and
+an optional name. Use the shared field, sheet and Save controls. Keep
+progress and cancellation reachable when search filters the cards.
