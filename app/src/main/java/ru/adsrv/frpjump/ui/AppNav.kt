@@ -362,6 +362,7 @@ fun AppNav() {
                             app.profiles.runtime(selectedCloud.profile)?.cloud === catalog
                         ru.adsrv.frpjump.ui.connections.WbTunnelsPanel(selectedCloud, catalog,
                             selectedCloud.profile.takeIf { catalog != null && app.profiles.runtime(it)?.cloud === catalog }, query,
+                            isOwner = { eligibleRoute() },
                             onWeb = { target ->
                                 if (eligibleRoute() && target.profile == selectedCloud.profile) {
                                     wbWebTarget = target; nav.navigate(Routes.WB_WEB)

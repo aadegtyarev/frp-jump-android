@@ -1738,4 +1738,13 @@
     <string name="wb_save_failed">Could not save the login.</string>
     <string name="wb_forget_failed">Could not forget the password.</string>
     <string name="devices_group_filter">Groups</string>
+    <string name="wb_new_web_service">New web tunnel</string>
+    <string name="wb_web_service_port">Web service port</string>
+    <string name="wb_web_service_name">Name (optional)</string>
+    <string name="wb_web_service_invalid">Enter an available web service port.</string>
+    <string name="wb_web_service_taken">This port is already configured.</string>
+    <string name="wb_web_services_failed">Could not load web services.</string>
+    <string name="wb_web_service_save_uncertain">Could not confirm the save. Refresh the service list before trying again.</string>
+    <string name="wb_web_services_refresh">Refresh services</string>
+    <string name="wb_web_service_limit">This controller has reached the service limit.</string>
 </resources>

@@ -1791,4 +1791,13 @@
     <string name="wb_save_failed">Не удалось сохранить данные входа.</string>
     <string name="wb_forget_failed">Не удалось забыть пароль.</string>
     <string name="devices_group_filter">Группы</string>
+    <string name="wb_new_web_service">Новый веб-туннель</string>
+    <string name="wb_web_service_port">Порт веб-сервиса</string>
+    <string name="wb_web_service_name">Название (необязательно)</string>
+    <string name="wb_web_service_invalid">Укажите доступный порт веб-сервиса.</string>
+    <string name="wb_web_service_taken">Этот порт уже добавлен.</string>
+    <string name="wb_web_services_failed">Не удалось загрузить веб-сервисы.</string>
+    <string name="wb_web_service_save_uncertain">Не удалось подтвердить сохранение. Обновите список сервисов перед повторной попыткой.</string>
+    <string name="wb_web_services_refresh">Обновить сервисы</string>
+    <string name="wb_web_service_limit">Достигнут предел сервисов контроллера.</string>
 </resources>

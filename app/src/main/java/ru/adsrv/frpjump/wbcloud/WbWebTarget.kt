@@ -4,7 +4,14 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
-enum class WbWebKind(internal val service: String) { HOME_UI("http"), SSH_PROBE("ssh"), SSH_TERMINAL("ssh") }
+sealed class WbWebKind(internal val service: String) {
+    data object HOME_UI : WbWebKind("http")
+    data object SSH_PROBE : WbWebKind("ssh")
+    data object SSH_TERMINAL : WbWebKind("ssh")
+    data class ServicePort(val port: Int) : WbWebKind(port.toString()) {
+        init { require(validWbServicePort(port)) }
+    }
+}
 
 data class WbTerminalTarget(val profile: String, val organization: String, val controller: String, val serial: String, val title: String)
 
@@ -18,13 +25,17 @@ internal fun validWbWebUrl(serial: String, value: String, kind: WbWebKind = WbWe
     val uri = runCatching { java.net.URI(value) }.getOrNull() ?: return false
     if (uri.rawUserInfo != null) return false
     val url = value.toHttpUrlOrNull() ?: return false
-    return url.isHttps && url.host == "${serial.lowercase()}.${kind.service}.wirenboard.cloud" && url.port == 443 &&
+    val expected = when (kind) {
+        is WbWebKind.ServicePort -> "${serial.lowercase()}-${kind.port}.apps.wirenboard.cloud"
+        else -> "${serial.lowercase()}.${kind.service}.wirenboard.cloud"
+    }
+    return url.isHttps && url.host == expected && url.port == 443 &&
         url.username.isEmpty() && url.password.isEmpty()
 }
 
-internal suspend fun WbCatalog.openWeb(profile: String, serial: String, title: String, kind: WbWebKind = WbWebKind.HOME_UI): WbWebTarget = withTimeoutOrNull(30_000) {
+internal suspend fun WbCatalog.openWeb(profile: String, serial: String, title: String, kind: WbWebKind = WbWebKind.HOME_UI, admit: () -> Boolean = { true }): WbWebTarget = withTimeoutOrNull(30_000) {
     repeat(10) { attempt ->
-        val url = webUrl(serial, kind)
+        val url = webUrl(serial, kind, admit)
         if (url != null) {
             require(validWbWebUrl(serial, url, kind))
             return@withTimeoutOrNull WbWebTarget(profile, serial, title, url, kind)
@@ -33,3 +44,6 @@ internal suspend fun WbCatalog.openWeb(profile: String, serial: String, title: S
     }
     null
 } ?: error("WB Cloud tunnel unavailable")
+
+/** WB reserves its built-in and system service ports. */
+internal fun validWbServicePort(port: Int): Boolean = port in 1..65535 && port !in setOf(22, 80, 1883, 8883, 6720) && port !in 18883..18886

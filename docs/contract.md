@@ -165,7 +165,19 @@ standard certificate validation. Each cloud account has separate browser storage
 from other accounts and local tunnel pages. The browser clears that account's
 cookies and local DOM storage between openings. The link stays out of
 navigation arguments, browser page memory and share actions. Back returns to
-the controller's Tunnels scope, then Devices returns to the same organization. Cloud connections use no local port reservations.
+the controller's Tunnels scope, then Devices returns to the same organization.
+Cloud connections use no local port reservations.
+
+Configured web services from WB Cloud appear alongside built-in SSH and Web.
+The New web tunnel sheet saves the controller's web service port and optional
+name to WB Cloud. An explicit Save validates the exact controller and source
+account before creating a service. A save that cannot be confirmed keeps the
+draft and requires refreshing the cloud list before another attempt. Open
+is a separate action. It checks
+the selected controller and requests a grant for the configured port, without
+creating a service. The browser verifies the dedicated HTTPS origin for that
+controller and port and uses the same account storage and navigation rules
+as HomeUI.
 
 Check SSH in the SSH card's menu opens the cloud provider's controller sign-in form and
 shows whether its WebSSH socket opened and the size of the first nonempty binary message.

@@ -1,6 +1,7 @@
 package ru.adsrv.frpjump.wbcloud
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -54,20 +55,23 @@ class WbCatalog(private val session: WbSession, private val api: WbCloudApi) : D
 
     fun identity() = session.identity()
 
-    internal suspend fun confirmTerminalController(target: WbTerminalTarget): Boolean = lock.withLock {
-        if (!hasTerminalAccess(target)) return@withLock false
+    internal suspend fun confirmTerminalController(target: WbTerminalTarget): Boolean =
+        confirmController(target.organization, target.controller, target.serial)
+
+    internal suspend fun confirmController(organization: String, controller: String, serial: String): Boolean = lock.withLock {
+        if (!terminalOrganizationAllowed(organization, view.value, terminalDeniedOrganizations.value)) return@withLock false
         try {
             var page = 1
             do {
-                val result = session.request { api.controllers(it, target.organization, page, target.serial) }
-                val exact = result.results.firstOrNull { it.id == target.controller && it.serialNumber == target.serial }
+                val result = session.request { api.controllers(it, organization, page, serial) }
+                val exact = result.results.firstOrNull { it.id == controller && it.serialNumber == serial }
                 if (exact != null) return@withLock exact.isAgentOk
                 page++
             } while (result.next != null)
             false
         } catch (failure: Exception) {
             if (failure is CancellationException) throw failure
-            fail(failure, target.organization)
+            fail(failure, organization)
             false
         }
     }
@@ -83,8 +87,41 @@ class WbCatalog(private val session: WbSession, private val api: WbCloudApi) : D
     private fun terminalOrganizationAllowed(id: String, snapshot: WbCatalogView, denied: Set<String>): Boolean =
         !snapshot.reauthentication && id !in denied && snapshot.organizations.orEmpty().any { it.id == id }
 
-    internal suspend fun webUrl(serial: String, kind: WbWebKind = WbWebKind.HOME_UI): String? = try {
-        session.request { api.webUrl(it, serial, kind) }
+    private fun serviceAllowed(organization: String, controller: String, serial: String): Boolean {
+        val current = view.value
+        return !current.reauthentication && current.selected?.id == organization &&
+            current.controllers.orEmpty().any { it.name == controller && it.serialNumber == serial && it.online && !it.stale && !it.disabled }
+    }
+
+    internal suspend fun services(organization: String, controller: String, serial: String, owner: () -> Boolean): List<WbService> = try {
+        session.request { access ->
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            check(owner() && serviceAllowed(organization, controller, serial))
+            api.services(access, serial)
+        }
+    } catch (e: WbReauthenticationRequired) { lock.withLock { fail(e) }; throw e }
+      catch (e: WbHttpException) { if (e.status == 403) lock.withLock { fail(e, organization) }; throw e }
+
+    internal suspend fun addService(organization: String, controller: String, serial: String, port: Int, name: String, owner: () -> Boolean): WbService {
+        require(validWbServicePort(port) && name.length <= 64)
+        check(owner() && serviceAllowed(organization, controller, serial))
+        check(confirmController(organization, controller, serial))
+        return try {
+            session.request { access ->
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                check(owner() && serviceAllowed(organization, controller, serial))
+                api.addService(access, serial, port, name)
+            }
+        } catch (e: WbReauthenticationRequired) { lock.withLock { fail(e) }; throw e }
+          catch (e: WbHttpException) { if (e.status == 403) lock.withLock { fail(e, organization) }; throw e }
+    }
+
+    internal suspend fun webUrl(serial: String, kind: WbWebKind = WbWebKind.HOME_UI, admit: () -> Boolean = { true }): String? = try {
+        session.request {
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            check(admit())
+            api.webUrl(it, serial, kind)
+        }
     } catch (e: WbReauthenticationRequired) {
         lock.withLock { fail(e) }
         throw e
