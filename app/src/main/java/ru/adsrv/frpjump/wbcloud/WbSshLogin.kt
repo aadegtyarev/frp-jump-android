@@ -11,17 +11,27 @@ import ru.adsrv.frpjump.ssh.SshPasswords
 internal class WbSshLogin(
     private val profile: String,
     organization: String,
+    controller: String,
     serial: String,
     private val logins: SshLoginMemory,
     private val passwords: SshPasswords,
 ) {
-    private val device = WireJson.encodeToString(listOf(organization, serial))
+    private val device = WireJson.encodeToString(listOf(organization, controller, serial))
+    private val legacyDevice = WireJson.encodeToString(listOf(organization, serial))
     private val port = 0
 
-    fun login(): SshLogin = logins.get(device, port)
-    fun hasPassword(user: String): Boolean = passwords.has(profile, device, port, user)
-    fun password(user: String): String? = passwords.get(profile, device, port, user)
-    fun forgetPassword(user: String) = passwords.forget(profile, device, port, user)
+    fun login(): SshLogin = logins.stored(device, port) ?: logins.get(legacyDevice, port)
+    fun automaticLogin(user: String? = null): Pair<String, String>? {
+        val login = logins.stored(device, port) ?: return null
+        val selected = user ?: login.user
+        return passwords.get(profile, device, port, selected)?.let { selected to it }
+    }
+    fun hasPassword(user: String): Boolean = passwords.has(profile, device, port, user) || passwords.has(profile, legacyDevice, port, user)
+    fun password(user: String): String? = passwords.get(profile, device, port, user) ?: passwords.get(profile, legacyDevice, port, user)
+    fun forgetPassword(user: String) {
+        passwords.forget(profile, device, port, user)
+        passwords.forget(profile, legacyDevice, port, user)
+    }
 
     /** Call only after authentication and admission of the native session. */
     fun admitted(user: String, typedPassword: String, remember: Boolean) {

@@ -572,7 +572,7 @@ fun ConnectionMenu(expanded: Boolean, row: ConnectionRow, actions: RowActions, o
 /** The existing tabs for one tunnel; selecting or creating still goes through the owning action. */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-internal fun TerminalChoicesSheet(device: String, choices: List<ru.adsrv.frpjump.ssh.SshSession>, onDismiss: () -> Unit, onChoose: (ru.adsrv.frpjump.ssh.SshSession) -> Unit, onNew: () -> Unit) {
+internal fun TerminalChoicesSheet(device: String, choices: List<ru.adsrv.frpjump.ssh.TerminalTab>, onDismiss: () -> Unit, onChoose: (ru.adsrv.frpjump.ssh.TerminalTab) -> Unit, onNew: () -> Unit, newEnabled: Boolean = true) {
     val sheet = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val colors = AppTheme.colors
     ru.adsrv.frpjump.ui.AppModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet, containerColor = colors.card) {
@@ -597,7 +597,7 @@ internal fun TerminalChoicesSheet(device: String, choices: List<ru.adsrv.frpjump
                     }
                 }
             }
-            Button(onClick = onNew, colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent), modifier = Modifier.padding(vertical = 8.dp).testTag("sessions_picker_new")) { Text(stringResource(R.string.terminal_new_session)) }
+            Button(onClick = onNew, enabled = newEnabled, colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent), modifier = Modifier.padding(vertical = 8.dp).testTag("sessions_picker_new")) { Text(stringResource(R.string.terminal_new_session)) }
         }
     }
 }

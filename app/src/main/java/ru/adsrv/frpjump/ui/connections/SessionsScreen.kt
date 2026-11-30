@@ -298,8 +298,8 @@ internal class AssistantRow(val id: Int, val title: String, val session: SshSess
     val profile: String = session?.profile.orEmpty(), val device: String = session?.device.orEmpty(), val user: String = session?.user.orEmpty(), val port: Int = session?.port ?: 0,
     val problem: ru.adsrv.frpjump.assistant.OwnerSessionProblem? = null, val sessionKey: String = "")
 
-internal fun terminalSessionLabel(session: SshSession, name: ru.adsrv.frpjump.ssh.TabName?): String {
-    val automatic = ru.adsrv.frpjump.ui.ssh.tabLabel(session.user, session.device, session.port, session.number)
+internal fun terminalSessionLabel(session: ru.adsrv.frpjump.ssh.TerminalTab, name: ru.adsrv.frpjump.ssh.TabName?): String {
+    val automatic = ru.adsrv.frpjump.ui.ssh.tabLabel(session.user, session.device, (session as? SshSession)?.port ?: 22, session.number)
     return sessionIdentityLabel(automatic, name)
 }
 

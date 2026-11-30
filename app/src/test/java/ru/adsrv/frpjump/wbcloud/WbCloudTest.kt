@@ -406,6 +406,25 @@ class WbCloudTest {
         assertFalse(catalog.state.value.partial)
     }
 
+    @Test fun controllerConfirmationStopsPagingWhenOwnerLeaves() = runBlocking {
+        var allowed = true
+        var requests = 0
+        val api = makeApi { request ->
+            if (request.url.encodedPath == "/api/v1/organizations/") 200 to """[{"id":"org","name":"Org"}]"""
+            else {
+                requests++
+                allowed = false
+                200 to """{"count":2,"next":"https://synthetic.invalid/next","results":[]}"""
+            }
+        }
+        val session = WbSession(Memory(), Box(), api).apply { saveInitial(WbIdentity("one", "synthetic@example.invalid"), WbTokens("a", "r")) }
+        val catalog = WbCatalog(session, api)
+        assertTrue(catalog.refresh())
+        assertFalse(catalog.confirmTerminalController(WbTerminalTarget("p", "org", "id", "SN", "title")) { allowed })
+        assertEquals(1, requests)
+        assertFalse(catalog.view.value.reauthentication)
+    }
+
     @Test fun rejectedRefreshRequiresSignInAndDoesNotEraseIdentity() = runBlocking {
         val storage = Memory()
         val api = makeApi { 401 to "{}" }

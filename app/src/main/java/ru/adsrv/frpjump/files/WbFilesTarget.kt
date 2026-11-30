@@ -18,5 +18,16 @@ class WbFilesTarget(
     val user: String,
     val access: Flow<Boolean>,
     val controller: String = serial,
-    val open: suspend () -> WbFilesConnection,
-)
+    first: WbFilesConnection? = null,
+    private val admit: () -> Boolean = { true },
+    private val connect: suspend () -> WbFilesConnection,
+) {
+    private var pending = first
+    suspend fun open(): WbFilesConnection {
+        val ready = takePending() ?: return connect()
+        if (!admit()) { ready.close(); throw java.io.IOException("WB Files unavailable") }
+        return ready
+    }
+    @Synchronized private fun takePending(): WbFilesConnection? = pending.also { pending = null }
+    fun closePending() { takePending()?.close() }
+}

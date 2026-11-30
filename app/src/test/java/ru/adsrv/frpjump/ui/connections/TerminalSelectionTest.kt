@@ -19,4 +19,21 @@ class TerminalSelectionTest {
         assertEquals(TerminalDestination.New, terminalDestination(select(emptySet(), choices.drop(2))))
         assertEquals(listOf(1, 2), select(setOf(PendingUndo.sessionKey(SessionKind.MQTT, 1))))
     }
+    @Test fun `WB selection uses exact controller without title and ignores ended and pending`() {
+        val target = ru.adsrv.frpjump.wbcloud.WbTerminalTarget("p", "org", "id", "WB-1", "new label")
+        data class CloudTab(val id: Int, val target: ru.adsrv.frpjump.wbcloud.WbTerminalTarget, val live: Boolean)
+        val tabs = listOf(CloudTab(1, target.copy(title = "old"), true), CloudTab(2, target, true),
+            CloudTab(3, target.copy(controller = "replacement"), true), CloudTab(4, target.copy(organization = "other"), true),
+            CloudTab(5, target.copy(profile = "other"), true), CloudTab(6, target.copy(serial = "WB-2"), true), CloudTab(7, target, false))
+        fun select(hidden: Set<String>) = matchingWbTerminals(tabs, target, hidden, CloudTab::target, CloudTab::id, CloudTab::live).map { it.id }
+        assertEquals(TerminalDestination.Choose, terminalDestination(select(emptySet())))
+        assertEquals(TerminalDestination.Existing(2), terminalDestination(select(setOf(PendingUndo.sessionKey(SessionKind.TERMINAL, 1)))))
+        assertEquals(TerminalDestination.New, terminalDestination(select(setOf(PendingUndo.sessionKey(SessionKind.TERMINAL, 1), PendingUndo.sessionKey(SessionKind.TERMINAL, 2)))))
+    }
+    @Test fun `offline reentry requires an already open channel`() {
+        org.junit.Assert.assertTrue(wbReentryState(ru.adsrv.frpjump.ssh.SshState.Open, false))
+        org.junit.Assert.assertFalse(wbReentryState(ru.adsrv.frpjump.ssh.SshState.Connecting, false))
+        org.junit.Assert.assertTrue(wbReentryState(ru.adsrv.frpjump.ssh.SshState.Connecting, true))
+        org.junit.Assert.assertFalse(wbReentryState(ru.adsrv.frpjump.ssh.SshState.Ended("closed"), true))
+    }
 }
