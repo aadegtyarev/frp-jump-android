@@ -20,6 +20,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -47,6 +48,10 @@ import ru.adsrv.frpjump.settings.ThemeMode
 import ru.adsrv.frpjump.ui.FrpJumpTheme
 import ru.adsrv.frpjump.ui.profiles.ProfileItem
 import ru.adsrv.frpjump.ui.profiles.ProfileServer
+import ru.adsrv.frpjump.ui.profiles.ProfilesContent
+import ru.adsrv.frpjump.ui.profiles.ProfileEditScreen
+import ru.adsrv.frpjump.ui.profiles.ProfileEditViewModel
+import ru.adsrv.frpjump.ui.profiles.ForgetState
 import java.io.File
 import java.util.Locale
 
@@ -98,15 +103,66 @@ class SettingsR39Test {
     private val profile = ProfileItem("p1", "Home", "green", ProfileServer("frp.example.net", "Pixel"), true, 2, current = true, removed = false)
 
     @Composable private fun SettingsOnly(vm: SettingsViewModel, mode: ThemeMode) {
-        FrpJumpTheme(mode) { Surface(Modifier.fillMaxSize(), color = AppTheme.colors.ground) { SettingsScreen(vm, profile, null, {}, {}, onBack = null, onAssistant = {}) } }
+        FrpJumpTheme(mode) { Surface(Modifier.fillMaxSize(), color = AppTheme.colors.ground) { SettingsScreen(vm, onBack = null, onAssistant = {}) } }
     }
 
     @Test fun profilesEntryOpensManagement() {
         var opened = 0
         val vm = model(assistantOn = false)
-        compose.setContent { FrpJumpTheme { SettingsScreen(vm, profile, null, {}, {}, onBack = null, onAssistant = {}, onProfiles = { opened++ }) } }
+        compose.setContent { FrpJumpTheme { SettingsScreen(vm, onBack = null, onAssistant = {}, onProfiles = { opened++ }) } }
+        compose.onNodeWithText(text(R.string.name_and_color)).assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.forget_profile)).assertDoesNotExist()
         compose.onNodeWithTag("settings_profiles").performScrollTo().performClick()
         assertEquals(1, opened)
+    }
+
+    @Test fun profileRowsOpenExactDetailAndBackReturnsToList() {
+        val cloud = ProfileItem("p2", "Cloud", "blue", ProfileServer("WB Cloud", "synthetic@example.invalid"), true, 0, false, false, cloud = true)
+        lateinit var vm: ProfileEditViewModel
+        compose.runOnUiThread {
+            vm = ProfileEditViewModel(app, "p2")
+            vm.onName(cloud.name)
+            vm.onColor("blue")
+            models.put("profile-edit", vm)
+        }
+        var selected = ""
+        compose.setContent {
+            FrpJumpTheme(ThemeMode.DARK) {
+                val nav = rememberNavController()
+                NavHost(nav, "profiles") {
+                    composable("profiles") {
+                        ProfilesContent(listOf(profile, cloud), null, {}, { nav.navigate("add") },
+                            { selected = it; nav.navigate("detail") }, {})
+                    }
+                    composable("detail") { ProfileEditScreen(vm, onBack = { nav.popBackStack() }, item = cloud, onForget = {}) }
+                    composable("add") { androidx.compose.material3.Text("Add flow") }
+                }
+            }
+        }
+        compose.onNodeWithTag("profile_row_p2").performClick()
+        assertEquals("p2", selected)
+        shot("profile-detail")
+        compose.onNodeWithText(text(R.string.forget_profile)).performScrollTo().performClick()
+        compose.onNodeWithText(text(R.string.cancel)).performClick()
+        compose.onNodeWithContentDescription(text(R.string.back)).performClick()
+        compose.onNodeWithTag("profile_row_p1").assertExists()
+        compose.onNodeWithTag("profile_row_p2").performClick()
+        compose.onNodeWithContentDescription(text(R.string.back)).assertIsDisplayed()
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.onNodeWithTag("profile_row_p2").assertExists()
+        shot("profiles")
+        compose.onNodeWithTag("profiles_add").performScrollTo().performClick()
+        compose.onNodeWithText("Add flow").assertExists()
+    }
+
+    @Test fun profileForgetInProgressBlocksBack() {
+        lateinit var vm: ProfileEditViewModel
+        compose.runOnUiThread { vm = ProfileEditViewModel(app, "p1"); models.put("profile-busy", vm) }
+        var backs = 0
+        compose.setContent { FrpJumpTheme { ProfileEditScreen(vm, { backs++ }, profile, ForgetState("p1"), {}) } }
+        compose.onNodeWithContentDescription(text(R.string.back)).performClick()
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        assertEquals(0, backs)
     }
 
     private fun top(tag: String) = compose.onNodeWithTag(tag).fetchSemanticsNode().positionInRoot.y
@@ -117,7 +173,7 @@ class SettingsR39Test {
             FrpJumpTheme {
                 val nav = rememberNavController()
                 NavHost(nav, "settings") {
-                    composable("settings") { SettingsScreen(vm, null, null, {}, {}, onBack = null, onAssistant = { nav.navigate("assistant") }) }
+                    composable("settings") { SettingsScreen(vm, onBack = null, onAssistant = { nav.navigate("assistant") }) }
                     composable("assistant") { AssistantSettingsScreen(vm, onBack = { nav.popBackStack() }, onChat = {}) }
                 }
             }
@@ -164,8 +220,7 @@ class SettingsR39Test {
         val labels = listOf(
             R.string.setting_direct, R.string.local_ports, R.string.background_poll, R.string.battery, R.string.setting_app_lock, R.string.setting_lock_after,
             R.string.setting_hide_in_recents, R.string.ssh_keys, R.string.terminal_history_rows, R.string.setting_terminal_direct_input, R.string.setting_terminal_keyboard_on_tap, R.string.terminal_text_input,
-            R.string.mqtt_ingress_title, R.string.mqtt_cache_title, R.string.plugins_title, R.string.language, R.string.theme, R.string.name_and_color,
-            R.string.forget_profile, R.string.licenses,
+            R.string.mqtt_ingress_title, R.string.mqtt_cache_title, R.string.plugins_title, R.string.language, R.string.theme, R.string.profiles, R.string.licenses,
         ).map { text(it) }
         for (label in labels) {
             val nodes = compose.onAllNodes(hasText(label), useUnmergedTree = true).fetchSemanticsNodes()
