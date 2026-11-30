@@ -9,6 +9,7 @@ import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -23,6 +24,7 @@ import okhttp3.WebSocket
 import okio.ByteString
 import okio.ByteString.Companion.encodeUtf8
 import org.junit.Assert.*
+import org.junit.After
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -50,6 +52,7 @@ import ru.adsrv.frpjump.wbcloud.WbTerminalTarget
 class WbTerminalScreenTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
     private val args get() = InstrumentationRegistry.getArguments()
+    private lateinit var originalConfiguration: Configuration
     private val localized by lazy {
         val config = Configuration(compose.activity.resources.configuration).apply {
             setLocale(Locale.forLanguageTag(args.getString("chatLocale") ?: "en"))
@@ -76,6 +79,17 @@ class WbTerminalScreenTest {
         while (compose.activity.resources.configuration.orientation != expected && SystemClock.uptimeMillis() < deadline) SystemClock.sleep(50)
         assertEquals(expected, compose.activity.resources.configuration.orientation)
         assertEquals(args.getString("composerFontScale")?.toFloat() ?: 1f, compose.activity.resources.configuration.fontScale, 0.01f)
+        val resources = compose.activity.resources
+        originalConfiguration = Configuration(resources.configuration)
+        @Suppress("DEPRECATION")
+        resources.updateConfiguration(Configuration(originalConfiguration).apply {
+            setLocale(Locale.forLanguageTag(args.getString("chatLocale") ?: "en"))
+        }, resources.displayMetrics)
+    }
+
+    @After fun restoreConfiguration() {
+        @Suppress("DEPRECATION")
+        compose.activity.resources.updateConfiguration(originalConfiguration, compose.activity.resources.displayMetrics)
     }
 
     private class Memory : TextStorage {
@@ -132,8 +146,9 @@ class WbTerminalScreenTest {
                 }
             }
         }
-        val password = compose.onNode(hasSetTextAction() and hasText(localized.getString(R.string.ssh_method_password)))
+        val password = compose.onNode(hasSetTextAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.Password))
         password.performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(localized.getString(R.string.ssh_user), useUnmergedTree = true).assertExists()
         capture("wb-terminal-login")
         password.performTextInput("synthetic-password")
         compose.onNodeWithText(localized.getString(R.string.wb_sign_in)).performClick()

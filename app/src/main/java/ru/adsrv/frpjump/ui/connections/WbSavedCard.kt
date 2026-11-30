@@ -24,7 +24,7 @@ import ru.adsrv.frpjump.wbcloud.*
 @Composable
 internal fun WbSavedCard(row: WbSavedRow, catalog: WbCatalog?, owner: () -> Boolean,
     onWeb: (WbWebTarget) -> Unit, onTerminal: (WbTerminalTarget) -> Unit, onFiles: (WbTerminalTarget) -> Unit,
-    localOwner: () -> Boolean = owner, onRemove: suspend (WbSavedTunnel) -> Unit) {
+    localOwner: () -> Boolean = owner, liveTerminal: () -> Boolean = { false }, onRemove: suspend (WbSavedTunnel) -> Unit) {
     val fallback = remember { kotlinx.coroutines.flow.MutableStateFlow(WbCatalogView()) }
     val view by (catalog?.view ?: fallback).collectAsStateWithLifecycle()
     val coroutine = rememberCoroutineScope()
@@ -38,16 +38,17 @@ internal fun WbSavedCard(row: WbSavedRow, catalog: WbCatalog?, owner: () -> Bool
         onDispose { lifecycle.removeObserver(observer); job?.cancel() }
     }
     val scope = WbDeviceScope(row.profile, row.item.organization, row.item.controller, row.item.serial)
-    fun allowed(snapshot: WbCatalogView): Boolean {
-        if (snapshot.reauthentication) return false
-        val known = wbScopedRow(scope, snapshot) ?: return true
-        return row.item.kind == WbSavedKind.GRAFANA || known.online && !known.stale && !known.disabled
-    }
-    fun admitted(): Boolean = catalog != null && owner() && allowed(catalog.view.value)
+    fun freshAllowed(snapshot: WbCatalogView): Boolean = wbFreshAvailable(scope, row.item.kind, snapshot)
+    fun admitted(): Boolean = catalog != null && owner() && freshAllowed(catalog.view.value)
+    val target = WbTerminalTarget(row.profile, row.item.organization, row.item.controller, row.item.serial, row.item.deviceTitle)
+    fun liveAllowed(): Boolean = row.item.kind == WbSavedKind.SSH && catalog != null && owner() &&
+        catalog.hasTerminalAccess(target) && liveTerminal()
     val failed = stringResource(R.string.wb_web_failed)
     val retry = stringResource(R.string.wb_retry)
     fun open(files: Boolean) {
-        if (catalog == null || busy || !admitted()) return
+        if (catalog == null || busy) return
+        if (!files && liveAllowed()) { onTerminal(target); return }
+        if (!admitted()) return
         job = coroutine.launch {
             try {
                 do {
@@ -66,10 +67,17 @@ internal fun WbSavedCard(row: WbSavedRow, catalog: WbCatalog?, owner: () -> Bool
         }
     }
     Column {
-        WbTargetCard(row.item.kind, row.item.title, row.item.port, !busy && catalog != null && allowed(view), "wb_saved_${row.item.key}", "wb_saved_open_${row.item.key}",
+        WbTargetCard(row.item.kind, row.item.title, row.item.port, !busy && catalog != null && (freshAllowed(view) || liveAllowed()), "wb_saved_${row.item.key}", "wb_saved_open_${row.item.key}",
             onOpen = { open(false) }, onFiles = if (row.item.kind == WbSavedKind.SSH) ({ open(true) }) else null,
+            filesEnabled = !busy && catalog != null && freshAllowed(view),
             onRemove = { coroutine.launch { try { if (localOwner()) onRemove(row.item) } catch (e: CancellationException) { throw e } catch (_: Exception) { snackbar.showSnackbar(failed) } } })
         if (busy) { CircularProgressIndicator(); TextButton(onClick = { job?.cancel() }) { Text(stringResource(R.string.cancel)) } }
         SnackbarHost(snackbar)
     }
+}
+
+internal fun wbFreshAvailable(scope: WbDeviceScope, kind: WbSavedKind, snapshot: WbCatalogView): Boolean {
+    if (snapshot.reauthentication) return false
+    val known = wbScopedRow(scope, snapshot) ?: return true
+    return kind == WbSavedKind.GRAFANA || known.online && !known.stale && !known.disabled
 }

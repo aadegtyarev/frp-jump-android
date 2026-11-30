@@ -1,6 +1,7 @@
 package ru.adsrv.frpjump.wbcloud
 
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -45,6 +46,21 @@ sealed class WbTerminalAuth {
 }
 
 internal class WbTerminalSignInFailure : IOException("WB SSH sign-in failed")
+
+/** A returned gateway channel is owned only while the exact caller remains admitted. */
+internal suspend fun <T : AutoCloseable> wbAdmittedChannel(admit: () -> Boolean, open: suspend () -> T): T {
+    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+    check(admit())
+    val channel = open()
+    try {
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+        check(admit())
+        return channel
+    } catch (e: Throwable) {
+        channel.close()
+        throw e
+    }
+}
 
 /** An ephemeral gateway session; neither credentials nor gateway cookies are stored. */
 class WbTerminalTransport internal constructor(private val baseClient: OkHttpClient) {

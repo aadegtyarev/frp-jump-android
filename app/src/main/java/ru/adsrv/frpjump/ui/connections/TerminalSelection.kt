@@ -21,3 +21,20 @@ internal fun terminalDestination(ids: List<Int>): TerminalDestination = when (id
     1 -> TerminalDestination.Existing(ids.single())
     else -> TerminalDestination.Choose
 }
+
+/** Existing live WB channels for the exact controller, independent of its display title. */
+internal fun <T> matchingWbTerminals(tabs: List<T>, target: ru.adsrv.frpjump.wbcloud.WbTerminalTarget, hidden: Set<String>,
+    targetOf: (T) -> ru.adsrv.frpjump.wbcloud.WbTerminalTarget, idOf: (T) -> Int, live: (T) -> Boolean): List<T> =
+    tabs.filter { tab ->
+        val actual = targetOf(tab)
+        actual.profile == target.profile && actual.organization == target.organization &&
+            actual.controller == target.controller && actual.serial == target.serial && live(tab) &&
+            !sessionHidden(hidden, SessionKind.TERMINAL, idOf(tab), null)
+    }
+
+internal fun wbReentryState(state: ru.adsrv.frpjump.ssh.SshState, freshAvailable: Boolean): Boolean =
+    state == ru.adsrv.frpjump.ssh.SshState.Open || freshAvailable && state !is ru.adsrv.frpjump.ssh.SshState.Ended
+
+internal fun wbTerminalChoices(tabs: List<ru.adsrv.frpjump.ssh.TerminalTab>, target: ru.adsrv.frpjump.wbcloud.WbTerminalTarget, hidden: Set<String>, freshAvailable: Boolean): List<ru.adsrv.frpjump.ssh.WbTransport> =
+    matchingWbTerminals(tabs.filterIsInstance<ru.adsrv.frpjump.ssh.WbTransport>(), target, hidden,
+        { it.target }, { it.id }, { wbReentryState(it.state.value, freshAvailable) })

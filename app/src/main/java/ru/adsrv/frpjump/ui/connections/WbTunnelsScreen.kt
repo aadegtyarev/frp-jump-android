@@ -76,7 +76,7 @@ internal fun WbScopedContent(scope: WbDeviceScope, row: DeviceRow?, query: Strin
 
 @Composable
 internal fun WbTargetCard(kind: WbSavedKind, title: String, port: Int?, enabled: Boolean, cardTag: String, actionTag: String,
-    onOpen: () -> Unit, onFiles: (() -> Unit)? = null, onRemove: (() -> Unit)? = null) {
+    onOpen: () -> Unit, onFiles: (() -> Unit)? = null, onRemove: (() -> Unit)? = null, filesEnabled: Boolean = enabled) {
     val colors = AppTheme.colors
     val ssh = kind == WbSavedKind.SSH
     val label = stringResource(if (ssh) R.string.terminal else R.string.open)
@@ -102,8 +102,8 @@ internal fun WbTargetCard(kind: WbSavedKind, title: String, port: Int?, enabled:
             body = { if (detail != null) Text(detail, color = colors.muted, fontSize = 14.sp) },
             actions = {
                 ConnectionActionLink(label, if (ssh) TerminalGlyph else GlobeGlyph, stringResource(R.string.main_action_named, label, shown), true, enabled, actionTag, onOpen)
-                if (ssh && onFiles != null) IconButton(onClick = onFiles, enabled = enabled, modifier = Modifier.testTag("wb_files")) {
-                    Icon(FolderGlyph, stringResource(R.string.files), tint = if (enabled) colors.accent else colors.muted)
+                if (ssh && onFiles != null) IconButton(onClick = onFiles, enabled = filesEnabled, modifier = Modifier.testTag("wb_files")) {
+                    Icon(FolderGlyph, stringResource(R.string.files), tint = if (filesEnabled) colors.accent else colors.muted)
                 }
             })
     }

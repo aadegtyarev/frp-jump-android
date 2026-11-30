@@ -93,6 +93,7 @@ import java.io.IOException
 import ru.adsrv.frpjump.wbcloud.openTarget
 import ru.adsrv.frpjump.wbcloud.WbOpenedTarget
 import ru.adsrv.frpjump.wbcloud.openWeb
+import ru.adsrv.frpjump.wbcloud.wbAdmittedChannel
 import ru.adsrv.frpjump.wbcloud.WbSshLogin
 import ru.adsrv.frpjump.wbcloud.WbTerminalAuth
 import ru.adsrv.frpjump.wbcloud.WbTerminalSignInFailure
@@ -152,6 +153,7 @@ fun AppNav() {
     val nav = rememberNavController()
     var wbWebTarget by remember { mutableStateOf<ru.adsrv.frpjump.wbcloud.WbWebTarget?>(null) }
     var wbTerminalTarget by remember { mutableStateOf<ru.adsrv.frpjump.wbcloud.WbTerminalTarget?>(null) }
+    var wbForceDialog by remember { mutableStateOf(false) }
     var wbFilesUser by remember { mutableStateOf<String?>(null) }
     var wbOpeningFiles by remember { mutableStateOf(false) }
     var wbReplaceId by remember { mutableStateOf<Int?>(null) }
@@ -415,6 +417,19 @@ fun AppNav() {
                 })
             }
             var wbAdding by remember { mutableStateOf<Pair<ru.adsrv.frpjump.ui.connections.WbSavedRow, Boolean>?>(null) }
+            var wbPicker by remember { mutableStateOf<Triple<ru.adsrv.frpjump.wbcloud.WbTerminalTarget, () -> Boolean, () -> Boolean>?>(null) }
+            val wbTabs by app.ssh.ownerTabs.collectAsStateWithLifecycle()
+            wbTabs.filterIsInstance<WbTransport>().forEach { it.state.collectAsStateWithLifecycle().value }
+            fun wbChoices(target: ru.adsrv.frpjump.wbcloud.WbTerminalTarget): List<WbTransport> {
+                val snapshot = app.profiles.runtime(target.profile)?.cloud?.view?.value ?: return emptyList()
+                val fresh = ru.adsrv.frpjump.ui.connections.wbFreshAvailable(
+                    ru.adsrv.frpjump.ui.connections.WbDeviceScope(target.profile, target.organization, target.controller, target.serial),
+                    ru.adsrv.frpjump.wbcloud.WbSavedKind.SSH, snapshot)
+                return ru.adsrv.frpjump.ui.connections.wbTerminalChoices(app.ssh.ownerTabs.value, target, app.pendingUndo.hidden.value, fresh)
+            }
+            fun newWbTerminal(target: ru.adsrv.frpjump.wbcloud.WbTerminalTarget) {
+                wbTerminalTarget = target; wbOpeningFiles = false; wbReplaceId = null; wbFromTerminal = false; wbForceDialog = false; nav.navigate(Routes.WB_TERMINAL)
+            }
             TabFrame(Tab.CONNECTIONS, nav) {
                 val savedCard: @Composable (ru.adsrv.frpjump.ui.connections.WbSavedRow) -> Unit = { row ->
                         val runtime = profileState.runtimes[row.profile]
@@ -424,15 +439,23 @@ fun AppNav() {
                             app.profiles.runtime(row.profile) === runtime && store.items.value.contains(row.item) &&
                             ru.adsrv.frpjump.ui.connections.wbSavedUndoKey(row.profile, row.item) !in app.pendingUndo.hidden.value
                         fun owner() = localOwner() && catalog != null && !catalog.view.value.reauthentication
+                        val target = ru.adsrv.frpjump.wbcloud.WbTerminalTarget(row.profile, row.item.organization, row.item.controller, row.item.serial, row.item.deviceTitle)
+                        fun liveOwner() = owner() && catalog?.hasTerminalAccess(target) == true
+                        fun freshAllowed() = catalog != null && ru.adsrv.frpjump.ui.connections.wbFreshAvailable(
+                            ru.adsrv.frpjump.ui.connections.WbDeviceScope(row.profile, row.item.organization, row.item.controller, row.item.serial), row.item.kind, catalog.view.value)
                         ru.adsrv.frpjump.ui.connections.WbSavedCard(row, catalog, ::owner,
                             onWeb = { target -> if (owner() && nav.currentDestination?.route == Routes.CONNECTIONS) { wbWebTarget = target; nav.navigate(Routes.WB_WEB) } },
                             onTerminal = { target -> if (owner() && nav.currentDestination?.route == Routes.CONNECTIONS) {
-                                wbTerminalTarget = target; wbOpeningFiles = false; wbReplaceId = null; wbFromTerminal = false; nav.navigate(Routes.WB_TERMINAL)
+                                when (val destination = ru.adsrv.frpjump.ui.connections.terminalDestination(wbChoices(target).map { it.id })) {
+                                    ru.adsrv.frpjump.ui.connections.TerminalDestination.New -> if (freshAllowed()) newWbTerminal(target)
+                                    is ru.adsrv.frpjump.ui.connections.TerminalDestination.Existing -> if (liveOwner()) nav.navigate(Routes.terminal(destination.id))
+                                    ru.adsrv.frpjump.ui.connections.TerminalDestination.Choose -> if (liveOwner()) wbPicker = Triple(target, ::liveOwner, ::freshAllowed)
+                                }
                             } },
                             onFiles = { target -> if (owner() && nav.currentDestination?.route == Routes.CONNECTIONS) {
-                                wbTerminalTarget = target; wbOpeningFiles = true; wbFilesUser = null; wbReplaceId = null; wbFromTerminal = false; nav.navigate(Routes.WB_TERMINAL)
+                                wbTerminalTarget = target; wbOpeningFiles = true; wbFilesUser = null; wbReplaceId = null; wbFromTerminal = false; wbForceDialog = false; nav.navigate(Routes.WB_TERMINAL)
                             } },
-                            localOwner = ::localOwner,
+                            localOwner = ::localOwner, liveTerminal = { wbChoices(target).isNotEmpty() },
                             onRemove = { item -> removeSaved(row.profile, item) })
                 }
                 ConnectionsScreen(
@@ -467,6 +490,21 @@ fun AppNav() {
                             savedContent = savedCard)
                     },
                 )
+                wbPicker?.let { (target, owner, freshAllowed) ->
+                    val choices = wbChoices(target)
+                    val pickerCatalog = app.profiles.runtime(target.profile)?.cloud
+                    val pickerFallback = remember { kotlinx.coroutines.flow.MutableStateFlow(ru.adsrv.frpjump.wbcloud.WbCatalogView()) }
+                    val pickerView by (pickerCatalog?.view ?: pickerFallback).collectAsStateWithLifecycle()
+                    val canStart = remember(pickerView, target) { freshAllowed() }
+                    ru.adsrv.frpjump.ui.connections.TerminalChoicesSheet(target.title, choices,
+                        onDismiss = { wbPicker = null },
+                        onChoose = { selected ->
+                            wbPicker = null
+                            if (owner() && wbChoices(target).any { it.id == selected.id }) nav.navigate(Routes.terminal(selected.id))
+                            else app.notice(app.getString(R.string.terminal_session_gone), NoticeKind.WARN)
+                        },
+                        onNew = { wbPicker = null; if (owner() && freshAllowed()) newWbTerminal(target) }, newEnabled = canStart)
+                }
                 wbAdding?.let { (anchor, savedOrigin) ->
                     val runtime = profileState.runtimes[anchor.profile]
                     val catalog = runtime?.cloud
@@ -553,6 +591,7 @@ fun AppNav() {
                     wbTerminalTarget = tab.target
                     wbOpeningFiles = true
                     wbFilesUser = tab.user
+                    wbForceDialog = false
                     wbReplaceId = null
                     wbFromTerminal = true
                     nav.navigate(Routes.WB_TERMINAL)
@@ -560,6 +599,7 @@ fun AppNav() {
                 onWbLogin = { tab, replace ->
                     wbTerminalTarget = tab.target
                     wbOpeningFiles = false
+                    wbForceDialog = true
                     wbReplaceId = tab.id.takeIf { replace }
                     wbFromTerminal = true
                     nav.navigate(Routes.WB_TERMINAL)
@@ -596,6 +636,7 @@ fun AppNav() {
                     )
                     wbOpeningFiles = true
                     wbFilesUser = target.user
+                    wbForceDialog = true
                     wbReplaceId = null
                     wbFromTerminal = false
                     nav.navigate(Routes.WB_TERMINAL) { popUpTo(Routes.FILES) { inclusive = true } }
@@ -606,28 +647,123 @@ fun AppNav() {
             val id = entry.arguments?.getString("id")?.toIntOrNull() ?: 0
             MqttScreen(vm = viewModel { MqttViewModel(app, id) }, onBack = { nav.popBackStack() })
         }
-        composable(Routes.WB_TERMINAL) {
+        composable(Routes.WB_TERMINAL) { entry ->
             val target = wbTerminalTarget
             val runtime = target?.let { app.profiles.runtime(it.profile) }
             val catalog = runtime?.cloud
             if (target == null || runtime == null || catalog == null) LaunchedEffect(target) { nav.popBackStack() }
             else {
                 DisposableEffect(target) { onDispose { if (wbTerminalTarget === target) wbTerminalTarget = null } }
-                val saved = remember(target, runtime) { WbSshLogin(target.profile, target.organization, target.serial, runtime.sshLogins, app.sshPasswords) }
+                val saved = remember(target, runtime) { WbSshLogin(target.profile, target.organization, target.controller, target.serial, runtime.sshLogins, app.sshPasswords) }
                 val scope = rememberCoroutineScope()
                 var initial by remember(target) { mutableStateOf<SshLogin?>(null) }
                 var available by remember(target) { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
                 var busy by remember(target) { mutableStateOf(false) }
-                LaunchedEffect(target) {
+                var attempted by rememberSaveable(target.profile, target.organization, target.controller, target.serial) { mutableStateOf(false) }
+                var active by remember(entry) { mutableStateOf(entry.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) }
+                val autoAlive = remember(entry) { java.util.concurrent.atomic.AtomicBoolean(false) }
+                DisposableEffect(entry) {
+                    val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+                        if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) active = true
+                        if (event == androidx.lifecycle.Lifecycle.Event.ON_PAUSE) { autoAlive.set(false); active = false }
+                    }
+                    entry.lifecycle.addObserver(observer)
+                    onDispose { autoAlive.set(false); entry.lifecycle.removeObserver(observer) }
+                }
+                fun eligible() = app.profiles.runtime(target.profile) === runtime && catalog.hasTerminalAccess(target)
+                suspend fun grant(admit: () -> Boolean = ::eligible): WbWebTarget {
+                    if (!admit() || !catalog.confirmTerminalController(target, admit) || !admit()) throw IOException("WB SSH unavailable")
+                    return catalog.openWeb(target.profile, target.serial, target.title, WbWebKind.SSH_TERMINAL, admit)
+                        .also { if (!admit()) throw IOException("WB SSH unavailable") }
+                }
+                suspend fun terminalChannel(user: String, auth: WbTerminalAuth, admit: () -> Boolean): ru.adsrv.frpjump.wbcloud.WbTerminalSession =
+                    wbAdmittedChannel(admit) { WbTerminalTransport().open(grant(admit), user, auth) }
+                suspend fun filesChannel(user: String, auth: WbTerminalAuth, admit: () -> Boolean): ru.adsrv.frpjump.files.WbFilesConnection =
+                    wbAdmittedChannel(admit) { WbFilesTransport().open(grant(admit), user, auth) }
+                LaunchedEffect(target, active) {
+                    if (!active || initial != null) return@LaunchedEffect
                     val preferredUser = wbFilesUser.takeIf { wbOpeningFiles }
-                    initial = withContext(Dispatchers.IO) {
+                    val login = withContext(Dispatchers.IO) {
                         saved.login().let { it.copy(user = preferredUser ?: it.user, method = SshAuthMethod.PASSWORD) }
+                    }
+                    val automatic = if (!attempted && !wbForceDialog && wbReplaceId == null) withContext(Dispatchers.IO) { saved.automaticLogin(preferredUser) } else null
+                    attempted = true
+                    if (automatic != null && (target.copy(title = "") to automatic.first) !in wbRefused && eligible()) {
+                        val (user, password) = automatic
+                        val auth = WbTerminalAuth.Password(password)
+                        autoAlive.set(true)
+                        fun autoEligible() = autoAlive.get() && eligible()
+                        try {
+                            if (wbOpeningFiles) {
+                                var opened: ru.adsrv.frpjump.files.WbFilesConnection? = null
+                                try {
+                                    opened = filesChannel(user, auth, ::autoEligible)
+                                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                                    check(eligible() && active && nav.currentBackStackEntry === entry)
+                                    val ready = checkNotNull(opened)
+                                    val id = app.fileTargets.putWb(WbFilesTarget(target.profile, target.organization, target.serial, target.title, user,
+                                        catalog.terminalAccess(target), controller = target.controller, first = ready, admit = ::eligible) {
+                                        filesChannel(user, auth, ::eligible)
+                                    })
+                                    opened = null
+                                    try {
+                                        nav.navigate(Routes.files(id)) { popUpTo(Routes.WB_TERMINAL) { inclusive = true } }
+                                        val fileEntry = checkNotNull(nav.currentBackStackEntry)
+                                        val observer = object : androidx.lifecycle.LifecycleEventObserver {
+                                            override fun onStateChanged(source: androidx.lifecycle.LifecycleOwner, event: androidx.lifecycle.Lifecycle.Event) {
+                                                if (event == androidx.lifecycle.Lifecycle.Event.ON_DESTROY) {
+                                                    source.lifecycle.removeObserver(this)
+                                                    app.fileTargets.remove(id)
+                                                }
+                                            }
+                                        }
+                                        fileEntry.lifecycle.addObserver(observer)
+                                    } catch (e: Throwable) { app.fileTargets.remove(id); throw e }
+                                } finally { opened?.close() }
+                            } else {
+                                var opened: ru.adsrv.frpjump.wbcloud.WbTerminalSession? = null
+                                var tab: WbTransport? = null
+                                var handedOff = false
+                                try {
+                                    opened = terminalChannel(user, auth, ::autoEligible)
+                                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                                    check(autoEligible() && active && nav.currentBackStackEntry === entry)
+                                    tab = app.ssh.openWb(target, user, access = catalog.terminalAccess(target),
+                                        first = opened, opener = { throw IOException("WB terminal unavailable") })
+                                    opened = null
+                                    check(eligible() && tab.state.value !is SshState.Ended && nav.currentBackStackEntry === entry)
+                                    nav.navigate(Routes.terminal(tab.id)) { popUpTo(Routes.WB_TERMINAL) { inclusive = true } }
+                                    handedOff = true
+                                } finally {
+                                    opened?.close()
+                                    if (!handedOff) tab?.let { app.ssh.close(it.id) }
+                                }
+                            }
+                            return@LaunchedEffect
+                        } catch (e: CancellationException) {
+                            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                            if (!active || nav.currentBackStackEntry !== entry) throw e
+                            app.notice(app.getString(R.string.wb_terminal_failed), NoticeKind.WARN)
+                        } catch (e: Exception) {
+                            if (e is WbTerminalSignInFailure) wbRefused += target.copy(title = "") to user
+                            if (active && nav.currentBackStackEntry === entry) app.notice(app.getString(if (e is WbTerminalSignInFailure) R.string.wb_terminal_sign_in_failed else R.string.wb_terminal_failed), NoticeKind.WARN)
+                        } finally { autoAlive.set(false) }
+                    }
+                    initial = login
+                }
+                if (initial == null) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        androidx.compose.foundation.layout.Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            CircularProgressIndicator()
+                            androidx.compose.material3.Text(stringResource(R.string.terminal_state_connecting))
+                            androidx.compose.material3.TextButton(onClick = { nav.popBackStack() }) { androidx.compose.material3.Text(stringResource(R.string.cancel)) }
+                        }
                     }
                 }
                 initial?.let { startingLogin ->
                     SshLoginDialog(
                         target = target.title, initial = startingLogin,
-                        hasRememberedPassword = { user -> (target to user.trim()) !in wbRefused && available[user] == true },
+                        hasRememberedPassword = { user -> (target.copy(title = "") to user.trim()) !in wbRefused && available[user] == true },
                         onConnect = { _, _, _, _ -> },
                         onDismiss = { nav.popBackStack() },
                         confirmLabel = stringResource(R.string.wb_sign_in),
@@ -658,18 +794,12 @@ fun AppNav() {
                                         it is WbTransport && it.id == replaceId && it.target == target && it.state.value is SshState.Ended
                                     }
                                     if (auth == null || !canReplace || app.profiles.runtime(target.profile) !== runtime) {
-                                        if (auth == null) wbRefused += target to user
+                                        if (auth == null) wbRefused += target.copy(title = "") to user
                                         busy = false
                                         app.notice(app.getString(R.string.wb_terminal_sign_in_failed), NoticeKind.WARN)
                                     } else {
-                                        fun eligible() = app.profiles.runtime(target.profile) === runtime && catalog.hasTerminalAccess(target)
-                                        suspend fun grant(): WbWebTarget {
-                                            if (!eligible() || !catalog.confirmTerminalController(target) || !eligible()) throw IOException("WB SSH unavailable")
-                                            return catalog.openWeb(target.profile, target.serial, target.title, WbWebKind.SSH_TERMINAL)
-                                                .also { if (!eligible()) throw IOException("WB SSH unavailable") }
-                                        }
                                         fun admitted() {
-                                            wbRefused -= target to user
+                                            wbRefused -= target.copy(title = "") to user
                                             app.appScope.launch(Dispatchers.IO) {
                                                 runCatching {
                                                     app.profiles.withCurrentRuntime(target.profile, runtime) {
@@ -691,23 +821,20 @@ fun AppNav() {
                                                 controller = target.controller,
                                             ) {
                                                 val files = try {
-                                                    WbFilesTransport().open(grant(), user, auth)
+                                                    filesChannel(user, auth, ::eligible)
                                                 } catch (failure: WbTerminalSignInFailure) {
-                                                    if (typed == "") wbRefused += target to user
+                                                    if (typed == "") wbRefused += target.copy(title = "") to user
                                                     throw failure
                                                 }
-                                                if (!eligible()) { files.close(); throw IOException("WB Files unavailable") }
                                                 if (rememberOnce) { rememberOnce = false; admitted() }
                                                 files
                                             })
                                             nav.navigate(Routes.files(id)) { popUpTo(Routes.WB_TERMINAL) { inclusive = true } }
                                         } else {
                                             val tab = app.ssh.openWb(target, user, replaceId = replaceId, access = access, opener = {
-                                                val session = WbTerminalTransport().open(grant(), user, auth)
-                                                if (!eligible()) { session.close(); throw IOException("WB terminal unavailable") }
-                                                session
+                                                terminalChannel(user, auth, ::eligible)
                                             }, onFailure = { _, failure ->
-                                                if (failure is WbTerminalSignInFailure && typed == "") wbRefused += target to user
+                                                if (failure is WbTerminalSignInFailure && typed == "") wbRefused += target.copy(title = "") to user
                                                 app.notice(app.getString(if (failure is WbTerminalSignInFailure) R.string.wb_terminal_sign_in_failed else R.string.wb_terminal_failed), NoticeKind.WARN)
                                             }, onAdmitted = { admitted() })
                                             nav.navigate(Routes.terminal(tab.id)) {

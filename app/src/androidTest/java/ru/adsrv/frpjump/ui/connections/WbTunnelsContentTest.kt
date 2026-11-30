@@ -55,4 +55,15 @@ class WbTunnelsContentTest {
         compose.onNodeWithTag("wb_terminal").assertIsNotEnabled()
         assertEquals(2, terminals)
     }
+    @Test fun liveTerminalRemainsActionableWhileOfflineFilesStayDisabled() {
+        var opened = 0
+        compose.setContent {
+            FrpJumpTheme {
+                WbTargetCard(WbSavedKind.SSH, "", null, true, "wb_ssh_card", "wb_terminal", { opened++ }, {}, filesEnabled = false)
+            }
+        }
+        compose.onNodeWithTag("wb_terminal").assertIsEnabled().performClick()
+        compose.onNodeWithTag("wb_files").assertIsNotEnabled()
+        assertEquals(1, opened)
+    }
 }

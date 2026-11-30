@@ -56,15 +56,7 @@ class WbTransport internal constructor(
     internal fun open(opener: suspend () -> WbTerminalSession, onAdmitted: (WbTransport) -> Unit, onFailure: (WbTransport, Exception) -> Unit) {
         val task = scope.launch(start = CoroutineStart.LAZY) {
             try {
-                val opened = opener()
-                if (closed) { opened.close(); return@launch }
-                connection = opened
-                opened.resize(terminal.columns, terminal.rows)
-                _state.value = SshState.Open
-                terminal.pump(opened.input, opened.output) {
-                    scope.launch { if (!closed && connection === opened) end(opened) }
-                }
-                if (!closed && connection === opened) runCatching { onAdmitted(this@WbTransport) }
+                admit(opener(), onAdmitted)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -80,6 +72,24 @@ class WbTransport internal constructor(
         job = task
         task.invokeOnCompletion { if (job === task) job = null }
         task.start()
+    }
+
+    /** Takes ownership of an already authenticated channel. */
+    internal fun admit(opened: WbTerminalSession, onAdmitted: (WbTransport) -> Unit) {
+        if (closed) { opened.close(); return }
+        connection = opened
+        try {
+            opened.resize(terminal.columns, terminal.rows)
+            _state.value = SshState.Open
+            terminal.pump(opened.input, opened.output) {
+                scope.launch { if (!closed && connection === opened) end(opened) }
+            }
+            if (!closed && connection === opened) runCatching { onAdmitted(this@WbTransport) }
+        } catch (e: Throwable) {
+            connection = null
+            opened.close()
+            throw e
+        }
     }
 
     private fun end(opened: WbTerminalSession) {

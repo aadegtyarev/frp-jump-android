@@ -55,15 +55,20 @@ class WbCatalog(private val session: WbSession, private val api: WbCloudApi) : D
 
     fun identity() = session.identity()
 
-    internal suspend fun confirmTerminalController(target: WbTerminalTarget): Boolean =
-        confirmController(target.organization, target.controller, target.serial)
+    internal suspend fun confirmTerminalController(target: WbTerminalTarget, admit: () -> Boolean = { true }): Boolean =
+        confirmController(target.organization, target.controller, target.serial, admit)
 
-    internal suspend fun confirmController(organization: String, controller: String, serial: String): Boolean = lock.withLock {
-        if (!terminalOrganizationAllowed(organization, view.value, terminalDeniedOrganizations.value)) return@withLock false
+    internal suspend fun confirmController(organization: String, controller: String, serial: String, admit: () -> Boolean = { true }): Boolean = lock.withLock {
+        if (!admit() || !terminalOrganizationAllowed(organization, view.value, terminalDeniedOrganizations.value)) return@withLock false
         try {
             var page = 1
             do {
-                val result = session.request { api.controllers(it, organization, page, serial) }
+                val result = session.request {
+                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                    if (!admit() || !terminalOrganizationAllowed(organization, view.value, terminalDeniedOrganizations.value))
+                        return@request null
+                    api.controllers(it, organization, page, serial)
+                } ?: return@withLock false
                 val exact = result.results.firstOrNull { it.id == controller && it.serialNumber == serial }
                 if (exact != null) return@withLock exact.isAgentOk
                 page++

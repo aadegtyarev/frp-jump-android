@@ -191,15 +191,22 @@ for the exact profile, organization and controller. The handoff stays in memory;
 the browser allows only the validated WB metrics origin, and observed loss of
 profile or organization access closes the view. Grafana uses no local port.
 
-The Terminal action opens the shared sign-in dialog and terminal. FRP and WB Cloud
-use the same tab list, terminal controls, drafts and Sessions screen. Back leaves
-open tabs available from Sessions. Explicit close, profile removal and observed
-loss of profile or organization access close the associated WB tabs.
+The Terminal action returns to an existing tab for the exact controller. It opens
+one tab directly and uses the shared picker when several are available. An open
+tab can still be viewed when inventory reports the controller offline. Creating a
+new tab requires connection availability. FRP and WB Cloud use the same sign-in
+dialog, tab list, terminal controls, drafts and Sessions screen. Back leaves open
+tabs available from Sessions. Explicit close, profile removal and observed loss
+of profile or organization access close the associated WB tabs.
 
 Each WB connection requests a fresh SSH grant for its exact profile, organization
 and controller. An explicitly remembered password is sealed on the phone only
-after the channel opens, scoped to that profile, organization, controller serial
-and SSH user. It can be forgotten in sign-in. For key sign-in, the dialog explains
+after the channel opens, scoped to that profile, organization, controller ID and
+serial, and SSH user. A new Terminal or Files connection tries this password
+once and offers the shared sign-in dialog if it is unavailable or rejected.
+The automatic attempt is cancellable. Password records keyed by serial without
+a controller ID require confirmation in sign-in. Either password can be forgotten
+there. For key sign-in, the dialog explains
 that it sends the selected private key file and its optional passphrase to the
 validated WB Cloud SSH gateway. The file and passphrase are kept only for the
 attempt. The app's FRP SSH key stays in its FRP connection path. WB tabs support

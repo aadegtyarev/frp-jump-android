@@ -278,7 +278,7 @@ class SessionsRedesignTest {
         val minimumGap = if (compose.activity.resources.configuration.fontScale <= 1.01f) 12.5f else 7.5f
         assertTrue("search to first row keeps the header spacing", (firstBounds.top - searchBounds.bottom).value >= minimumGap)
         shot("sessions-list")
-        compose.onNodeWithTag("sessions_search").performTextInput("user@beelink:22")
+        compose.onNodeWithTag("sessions_search").performTextInput("beelink")
         compose.onNodeWithTag("sessions_terminal_3").assertDoesNotExist()
         shot("sessions-search")
         compose.onNodeWithTag("sessions_search").performImeAction()
@@ -288,6 +288,7 @@ class SessionsRedesignTest {
             assertEquals("retained query face is 38dp", 38f, queryFace.height.value, 1f)
             assertEquals("retained query keeps the 10dp gap", 10f, (returnedGearFace.left - queryFace.right).value, 1f)
         }
+        compose.onNodeWithTag("sessions_list").performScrollToNode(hasTestTag("sessions_terminal_1"))
         compose.onNodeWithTag("sessions_terminal_1").performTouchInput { longClick() }
         compose.onNodeWithTag("sessions_selection").assertIsDisplayed()
         compose.onNodeWithTag("sessions_terminal_1-close", useUnmergedTree = true).assertDoesNotExist()
@@ -302,6 +303,7 @@ class SessionsRedesignTest {
         compose.onNodeWithTag("sessions_list").performScrollToNode(hasTestTag("sessions_terminal_3"))
         compose.onNodeWithTag("sessions_terminal_3").assertExists()
         compose.runOnIdle { pending.undoAll() }
+        compose.waitUntil(5_000) { pending.count == 0 }
         compose.onNodeWithTag("sessions_list").performScrollToNode(hasTestTag("sessions_terminal_1"))
         compose.onNodeWithTag("sessions_terminal_1").assertExists()
         compose.onNodeWithTag("sessions_search").performTextInput("not-found")

@@ -12,7 +12,7 @@ class WbSshLoginTest {
         val passwords = SshPasswords(MemoryStorage(), FakeKeystore().box("ssh"))
         val memory = SshLoginMemory(MemoryStorage())
         fun target(profile: String = "p", org: String = "a", serial: String = "b") =
-            WbSshLogin(profile, org, serial, memory, passwords)
+            WbSshLogin(profile, org, "controller", serial, memory, passwords)
         val first = target()
         first.admitted("root", "old", true)
         assertEquals("old", first.password("root"))
@@ -32,11 +32,29 @@ class WbSshLoginTest {
         assertNull(first.password("root"))
     }
 
+    @Test fun `only exact controller credentials are automatic and legacy remains explicit`() {
+        val passwords = SshPasswords(MemoryStorage(), FakeKeystore().box("ssh"))
+        val memory = SshLoginMemory(MemoryStorage())
+        val legacy = "[\"org\",\"WB-1\"]"
+        memory.remember(legacy, 0, ru.adsrv.frpjump.ssh.SshLogin("root", ru.adsrv.frpjump.ssh.SshAuthMethod.PASSWORD))
+        passwords.remember("p", legacy, 0, "root", "legacy")
+        val exact = WbSshLogin("p", "org", "id", "WB-1", memory, passwords)
+        assertNull(exact.automaticLogin())
+        assertEquals("legacy", exact.password("root"))
+        exact.admitted("root", "new", true)
+        assertEquals("root" to "new", exact.automaticLogin())
+        assertNull(WbSshLogin("p", "org", "other", "WB-1", memory, passwords).automaticLogin())
+        assertNull(WbSshLogin("p", "org", "id", "WB-2", memory, passwords).automaticLogin())
+        exact.forgetPassword("root")
+        assertNull(exact.password("root"))
+        assertNull(exact.automaticLogin())
+    }
+
     @Test fun `forgetting profile removes its cloud passwords`() {
         val passwords = SshPasswords(MemoryStorage(), FakeKeystore().box("ssh"))
         val memory = SshLoginMemory(MemoryStorage())
-        val first = WbSshLogin("p", "o", "s", memory, passwords)
-        val other = WbSshLogin("q", "o", "s", memory, passwords)
+        val first = WbSshLogin("p", "o", "controller", "s", memory, passwords)
+        val other = WbSshLogin("q", "o", "controller", "s", memory, passwords)
         first.admitted("root", "one", true)
         other.admitted("root", "two", true)
         passwords.forgetProfile("p")

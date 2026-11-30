@@ -40,6 +40,6 @@ class FileTargets {
 
     fun remove(id: Int) {
         targets.remove(id)
-        wbTargets.remove(id)
+        wbTargets.remove(id)?.closePending()
     }
 }

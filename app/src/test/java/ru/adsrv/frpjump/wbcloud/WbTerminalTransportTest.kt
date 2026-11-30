@@ -30,6 +30,22 @@ class WbTerminalTransportTest {
         Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(code).message("synthetic")
             .body(body.toResponseBody()).apply { if (location != null) header("Location", location) }.build()
 
+    @Test fun revokedAdmissionClosesChannelBeforePublication() = runBlocking {
+        var allowed = true
+        var closed = false
+        var published = false
+        try {
+            val result = wbAdmittedChannel({ allowed }) {
+                allowed = false
+                AutoCloseable { closed = true }
+            }
+            published = true
+            result.close()
+        } catch (_: IllegalStateException) { }
+        assertTrue(closed)
+        assertFalse(published)
+    }
+
     @Test fun streamsUseBrowserWireAndClose() {
         val socket = Socket()
         val session = WbTerminalSession()
