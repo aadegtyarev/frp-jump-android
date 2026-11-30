@@ -331,9 +331,9 @@ internal fun rowChains(grid: TapGrid, hardWrapped: Boolean, from: Int, to: Int):
                 if (!gap) text.append(grid.text(row, column))
             }
         }
-        val indent = if (row < to && hardWrapped && !grid.wraps(row)) enclosedContinuationIndent(grid, row) else null
+        val indent = if (row < to && !grid.wraps(row)) enclosedContinuationIndent(grid, row) else null
         val joins = row < to && !sentenceBoundary(grid, row, text) &&
-            (grid.wraps(row) || (hardWrapped && (indent != null || runsIntoNextRow(grid, row, text))))
+            (grid.wraps(row) || indent != null || (hardWrapped && runsIntoNextRow(grid, row, text)))
         skipIndent = indent ?: 0
         if (!joins || row == to) {
             chains += RowChain(first, row, text.toString(), columns, starts.toIntArray())
