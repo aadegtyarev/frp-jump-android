@@ -173,4 +173,19 @@ class TerminalBufferLinksTest {
         }
     }
 
+    @Test fun `indented TUI redraw links survive program-controlled line breaks`() {
+        val prefix = "https://example.org/abcdefgh/ad-"
+        val address = prefix + "test/releases/tag/v1"
+        val columns = prefix.length + 3
+        val e = emulator(columns = columns, rows = 3)
+        e.feed("\u001b[?1049h\u001b[1;1H  ($prefix\u001b[2;1H  test/releases/tag/v1) next\u001b[3;1Hprompt")
+        val grid = BufferGrid(e)
+        assertFalse(grid.wraps(0))
+        assertEquals(address, linkAt(grid, false, 0, 6))
+        assertEquals(address, linkAt(grid, false, 1, 4))
+        assertEquals(listOf(address), linksOnScreen(grid, false))
+    }
+
+
+
 }

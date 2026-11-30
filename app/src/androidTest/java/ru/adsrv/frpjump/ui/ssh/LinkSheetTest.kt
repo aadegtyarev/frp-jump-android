@@ -171,7 +171,7 @@ class LinkSheetTest {
 
     private val wrappedFeed = "\u001b[?1049h\u001b[1;1H  (https://art.example/abc123456\u001b[2;1H  suffix) next\u001b[3;1Hprompt"
 
-    private fun wrappedFromBuffer(feed: String, columns: Int, row: Int, column: Int): String {
+    private fun wrappedFromBuffer(feed: String, columns: Int, row: Int, column: Int, hardWrapped: Boolean = true): String {
         val output = object : com.termux.terminal.TerminalOutput() {
             override fun write(data: ByteArray, offset: Int, count: Int) = Unit
             override fun titleChanged(oldTitle: String?, newTitle: String?) = Unit
@@ -183,7 +183,7 @@ class LinkSheetTest {
         val emulator = com.termux.terminal.TerminalEmulator(output, columns, 3, 12, 24, 100, null)
         val bytes = feed.toByteArray()
         emulator.append(bytes, bytes.size)
-        return checkNotNull(linkAt(BufferGrid(emulator), true, row, column))
+        return checkNotNull(linkAt(BufferGrid(emulator), hardWrapped, row, column))
     }
 
     @Test fun wrappedBufferAddressCopiesInFull() {
@@ -199,6 +199,15 @@ class LinkSheetTest {
         shot("wrapped")
         compose.onNodeWithTag("link_open").performScrollTo().performClick()
         compose.runOnIdle { assertEquals(listOf(address), opened) }
+    }
+
+    @Test fun redrawnAddressCopiesInFullWithoutTmux() {
+        val address = "https://art.example/abc123456suffix"
+        show(wrappedFromBuffer(wrappedFeed, 32, 0, 6, hardWrapped = false))
+        address().assertTextEquals(address)
+        shot("redrawn-link")
+        compose.onNodeWithTag("link_copy").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(address, compose.activity.getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.text?.toString()) }
     }
 
     @Test fun styledLoopbackBeforeProseCopiesOnlyTheAddress() {
