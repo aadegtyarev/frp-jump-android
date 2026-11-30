@@ -19,6 +19,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performClick
 import androidx.test.platform.app.InstrumentationRegistry
@@ -30,6 +33,7 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Before
+import org.junit.After
 import org.junit.Rule
 import org.junit.Test
 import ru.adsrv.frpjump.R
@@ -45,10 +49,12 @@ import ru.adsrv.frpjump.ui.FrpJumpTheme
 import ru.adsrv.frpjump.ui.profiles.ProfileItem
 import ru.adsrv.frpjump.wbcloud.*
 import java.io.File
+import java.util.Locale
 
 class SharedDevicesCatalogTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
     private val args get() = InstrumentationRegistry.getArguments()
+    private lateinit var originalConfiguration: Configuration
     @Before fun display() {
         val landscape = args.getString("composerOrientation") == "landscape"
         compose.activityRule.scenario.onActivity { it.requestedOrientation = if (landscape) ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT }
@@ -56,6 +62,16 @@ class SharedDevicesCatalogTest {
         val deadline = SystemClock.uptimeMillis() + 5000
         while (compose.activity.resources.configuration.orientation != expected && SystemClock.uptimeMillis() < deadline) SystemClock.sleep(50)
         assertEquals(expected, compose.activity.resources.configuration.orientation)
+        val resources = compose.activity.resources
+        args.getString("composerFontScale")?.toFloat()?.let { assertEquals(it, resources.configuration.fontScale, 0.01f) }
+        originalConfiguration = Configuration(resources.configuration)
+        @Suppress("DEPRECATION")
+        resources.updateConfiguration(Configuration(originalConfiguration).apply { setLocale(Locale.forLanguageTag(args.getString("chatLocale") ?: "en")) }, resources.displayMetrics)
+    }
+    @After fun restoreLocale() {
+        val resources = compose.activity.resources
+        @Suppress("DEPRECATION")
+        resources.updateConfiguration(originalConfiguration, resources.displayMetrics)
     }
 
     @Test fun mixedCatalogRoutesExactOwnerAndCapturesScreen() {
@@ -100,17 +116,21 @@ class SharedDevicesCatalogTest {
         capture("shared-devices-initial")
         compose.onNodeWithTag("device_beelink").performScrollTo().assertIsDisplayed().performClick()
         assertEquals("frp/beelink", routed)
+        compose.onNodeWithTag("devices_catalog").performScrollToNode(hasText("Workshop"))
         compose.onNodeWithText("Workshop").performClick()
         compose.waitUntil(5000) { catalog.view.value.controllers != null }
-        compose.onNodeWithText("Boiler").assertIsDisplayed()
         capture("shared-devices-mixed")
-        compose.onNodeWithText("Boiler").performClick()
+        scrollToController()
+        compose.onNodeWithTag("device_controller").assertIsDisplayed()
+        capture("shared-devices-mixed-scrolled")
+        compose.onNodeWithTag("device_controller").performClick()
         assertEquals("cloud/org/controller", routed)
         compose.onNodeWithTag("devices_search_open").performClick()
         compose.onNodeWithTag("search_field").performTextInput("Boiler")
         compose.onNodeWithTag("search_field").performImeAction()
-        compose.onNodeWithText("Boiler").assertIsDisplayed()
-        compose.onNodeWithText("beelink").assertDoesNotExist()
+        scrollToController()
+        compose.onNodeWithTag("device_controller").assertIsDisplayed()
+        compose.onNodeWithTag("device_beelink").assertDoesNotExist()
         compose.onNodeWithTag("devices_search_open").performClick()
         compose.onNodeWithContentDescription(compose.activity.getString(R.string.connections_clear_query)).performClick()
         compose.onNodeWithTag("search_field").performImeAction()
@@ -118,10 +138,16 @@ class SharedDevicesCatalogTest {
         compose.onNodeWithTag("devices_group_choice_wb/cloud/org").performClick()
         compose.onNodeWithTag("devices_group_done").performClick()
         compose.onNodeWithText("Home").assertDoesNotExist()
-        compose.onNodeWithText("Boiler").assertIsDisplayed()
+        scrollToController()
+        compose.onNodeWithTag("device_controller").assertIsDisplayed()
         restoration.emulateSavedInstanceStateRestore()
         compose.onNodeWithText("Home").assertDoesNotExist()
-        compose.onNodeWithText("Boiler").assertIsDisplayed()
+        scrollToController()
+        compose.onNodeWithTag("device_controller").assertIsDisplayed()
+    }
+
+    private fun scrollToController() {
+        compose.onNodeWithTag("devices_catalog").performScrollToNode(hasTestTag("device_controller"))
     }
 
     private fun capture(name: String) {

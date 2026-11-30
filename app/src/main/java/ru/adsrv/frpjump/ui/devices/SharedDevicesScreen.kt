@@ -168,7 +168,7 @@ internal fun SharedDevicesContent(parts: List<CatalogProfile>, actions: CatalogA
             else SharedDevicesHeader(query, count, online, { online = it }, { searching = true; focusOnOpen = true }, { filterOpen = true }, groups.size, onSettings)
         }) { padding ->
         PullToRefreshBox(isRefreshing = refreshing, onRefresh = { coroutine.launch { refreshing = true; try { actions.pullCatalog() } finally { refreshing = false } } }, modifier = Modifier.fillMaxSize().padding(padding)) {
-        LazyColumn(Modifier.fillMaxSize().closesOpenRow(openRow).pointerInput(searching) {
+        LazyColumn(Modifier.fillMaxSize().testTag("devices_catalog").closesOpenRow(openRow).pointerInput(searching) {
             if (searching) awaitEachGesture { awaitFirstDown(requireUnconsumed = false); closeSearch() }
         }, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             item { ru.adsrv.frpjump.ui.NotificationsOffLine() }

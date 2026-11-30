@@ -28,6 +28,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.swipeLeft
@@ -192,6 +194,8 @@ class DevicesRedesignTest {
         compose.onNodeWithTag("devices_loading").assertIsDisplayed()
         shot("devices-loading")
         compose.runOnIdle { state = state.copy(devices = names.map { DeviceRow(it, it !in offline, null, false, stale = true) }, staleSince = java.time.Instant.EPOCH, error = ru.adsrv.frpjump.errors.DomainError.ServerError("offline"), unreachable = true) }
+        shot("devices-stale-top")
+        compose.onNodeWithTag("devices_catalog").performScrollToNode(hasTestTag("device_beelink"))
         compose.onNodeWithTag("device_beelink").assertIsDisplayed()
         shot("devices-stale")
     }
