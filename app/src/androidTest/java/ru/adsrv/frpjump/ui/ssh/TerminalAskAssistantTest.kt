@@ -133,7 +133,7 @@ class TerminalAskAssistantTest {
     }
 
     /** The real terminal screen over one synthetic tab (id 1), with [onAsk] as its Ask hook. */
-    private fun terminalContent(onAsk: ((ru.adsrv.frpjump.ssh.SshSession, String?) -> Unit)?, reference: String? = null, back: () -> Unit = {}): @Composable () -> Unit {
+    private fun terminalContent(onAsk: ((ru.adsrv.frpjump.ssh.TerminalTab, String?) -> Unit)?, reference: String? = null, back: () -> Unit = {}): @Composable () -> Unit {
         val env = SshEnvironment(SshKeyStore(Memory(), unusedBox), SshPasswords(Memory(), unusedBox), { "synthetic" }, TmuxNames(Memory()))
         lateinit var registry: SshSessions
         compose.runOnUiThread {
@@ -168,7 +168,7 @@ class TerminalAskAssistantTest {
         runBlocking(Dispatchers.IO) { app.assistantHistory.clear() }
         compose.runOnUiThread { app.settings.update { it.copy(assistantEnabled = true) }; app.assistantChatOwner.attachments.value.forEach(app.assistantChatOwner::removeAttachment) }
         val terminal = terminalContent({ session, quote ->
-            app.assistantChatOwner.attach(ru.adsrv.frpjump.assistant.chat.ChatAttachment("ssh_session", "session", profileId = session.profile, device = session.device, port = session.port, user = session.user, sessionId = session.id, reference = session.assistantReference))
+            app.assistantChatOwner.attach(ru.adsrv.frpjump.ui.connections.terminalContext(session, session.profile, "session"))
             if (quote != null) nav.askAttachment(app, ru.adsrv.frpjump.assistant.chat.ChatAttachment("terminal_selection", app.getString(R.string.chat_selected_text), quote = quote)) else nav.openAssistant()
         }, reference) { nav.popBackStack() }
         compose.setContent {

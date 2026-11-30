@@ -133,7 +133,7 @@ class SshSession(
     var sessionGone = false
         private set
 
-    val assistantReference: String = "[terminal:${java.util.UUID.randomUUID()}]"
+    override val assistantReference: String = "[terminal:${java.util.UUID.randomUUID()}]"
 
     private val _shown = MutableStateFlow(openedBy == SessionOpener.OWNER)
 

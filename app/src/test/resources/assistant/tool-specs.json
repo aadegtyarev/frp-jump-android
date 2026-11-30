@@ -178,7 +178,7 @@
   },
   {
     "name": "terminal_tabs",
-    "description": "List the owner's open terminal tabs in this app: tab_id, name (when the owner or you set one), profile, device, tunnel, user, tab number, who opened it, state (connected, reconnecting, closed) and, for tmux tabs, the program in the foreground. No arguments. Tab details go to the model.",
+    "description": "List the owner's open terminal tabs in this app: tab_id, name (when the owner or you set one), profile, device, tunnel, user, tab number, who opened it, state (connected, reconnecting, closed) and, for tmux tabs, the program in the foreground. WB Cloud entries are local metadata and cannot be used with terminal read, input, rename, wait or close tools. No arguments. Tab details go to the model.",
     "parameters": {
       "type": "object",
       "additionalProperties": false,

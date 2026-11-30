@@ -28,7 +28,10 @@ class WbTransport internal constructor(
     historyRows: Int,
     private val scope: CoroutineScope,
     tabName: TabName? = null,
+    private val ownerAccess: () -> Boolean = { false },
 ) : TerminalTab {
+    internal fun allowsOwnerContext(): Boolean = ownerAccess()
+    override val assistantReference: String = "[terminal:${java.util.UUID.randomUUID()}]"
     override val profile = target.profile
     override val device = target.title
     private val safeClient = object : TerminalSessionClient by client, RemoteClipboardClient {

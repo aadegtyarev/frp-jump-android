@@ -44,6 +44,13 @@ The numbered redesign rules live in the root [AGENTS.md](../AGENTS.md#redesign-r
 
 **Rule 20.** Run focused logic and changed-screen tests and required repository gates, covering complete changed paths, immediate transitions, visible outcomes and steps. The independent reviewer must compare implementation screenshots of each changed screen and its distinct changed states side by side with the corresponding approved mock at matching viewport and data. Exercise affected transitions, such as search focus and return, filter reset, selection across scrolling, bulk scope and Undo. Verify the resulting objects and state. Block merge on a failed acceptance criterion until the fix passes review. Check portrait, narrow screens and long names; check landscape, large font and keyboard when relevant. Broaden checks for shared navigation, security, stored data or authority. After merge, verify the matched commit on main, repeat relevant checks and inspect changed-screen screenshots; release the slice and verify the downloaded APK and checksum under repository release authorization rules. Start the next slice after the previous release is confirmed. Report actual evidence and limits, never unrun checks or releases as complete.
 
+For shared provider behavior, exercise the same scenario through each provider's
+normal entry point with equivalent data and state. Check the visible result and
+resulting state through taps, menus, gestures, selection, filters and Back where
+applicable. Review declared provider capabilities independently of app actions
+such as favorites and assistant context. Report the interactions exercised for
+each provider and any gap in coverage.
+
 ## Reference examples
 
 [Gmail search and filters on Android](https://support.google.com/mail/answer/6593?co=GENIE.Platform%3DAndroid&hl=en) and [Files by Google selection](https://support.google.com/files/answer/9808835?hl=en) illustrate separate query and filter criteria and selecting multiple items before acting. Android documents [collapsed and expanded search](https://developer.android.com/develop/ui/compose/components/search-bar) and [accessible touch targets and labels](https://developer.android.com/guide/topics/ui/accessibility/apps).
