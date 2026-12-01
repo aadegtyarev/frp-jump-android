@@ -29,6 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -347,15 +348,15 @@ private enum class WbEditorKind { SSH, WEB, GRAFANA }
 @Composable
 internal fun WbServiceSheet(device: String, services: List<ru.adsrv.frpjump.wbcloud.WbService>, busy: Boolean, uncertain: Boolean, refreshing: Boolean, available: Boolean,
     onDismiss: () -> Unit, onSave: (WbSaveChoice) -> Unit, onRefresh: () -> Unit, loadError: Boolean = false,
-    canSave: (WbSaveChoice) -> Boolean = { true }, grafanaStatus: WbGrafanaStatus = WbGrafanaStatus.CHECKING,
-    onGrafanaRetry: () -> Unit = {}, servicesAvailable: Boolean = true) {
+    saveError: Boolean = false, canSave: (WbSaveChoice) -> Boolean = { true }, onWebSelected: () -> Unit = {}, servicesAvailable: Boolean = true) {
     var kind by rememberSaveable(device) { mutableStateOf(WbEditorKind.SSH) }
     var port by rememberSaveable(device) { mutableStateOf("80") }
     var name by rememberSaveable(device) { mutableStateOf("") }
+    LaunchedEffect(kind) { if (kind == WbEditorKind.WEB) onWebSelected() }
     val number = port.toIntOrNull()
     val existing = services.firstOrNull { it.port == number }
     val choice = when {
-        kind == WbEditorKind.GRAFANA && grafanaStatus == WbGrafanaStatus.READY -> WbSaveChoice.Grafana
+        kind == WbEditorKind.GRAFANA -> WbSaveChoice.Grafana
         kind == WbEditorKind.SSH -> WbSaveChoice.Ssh
         kind == WbEditorKind.WEB && number == 80 -> WbSaveChoice.HomeUi
         kind == WbEditorKind.WEB && existing != null -> WbSaveChoice.Existing(existing)
@@ -369,8 +370,8 @@ internal fun WbServiceSheet(device: String, services: List<ru.adsrv.frpjump.wbcl
         portProblem = if (kind == WbEditorKind.WEB && port.isNotEmpty() && choice == null) stringResource(if (services.size >= 20) R.string.wb_web_service_limit else R.string.wb_web_service_invalid) else null,
         portTag = "wb_service_port", name = name, onName = { name = it }, nameLimit = 64,
         nameLabel = stringResource(R.string.wb_web_service_name), nameEnabled = !busy, nameTag = "wb_service_name",
-        saveEnabled = available && choice != null && canSave(choice) && !busy && !uncertain &&
-            (choice !is WbSaveChoice.Existing && choice !is WbSaveChoice.NewWeb || servicesAvailable && !refreshing),
+        saveEnabled = available && choice != null && canSave(choice) && !busy &&
+            (choice !is WbSaveChoice.Existing && choice !is WbSaveChoice.NewWeb || servicesAvailable && !refreshing && !uncertain),
         onSave = { choice?.let(onSave) }, saveTag = "wb_service_save",
         beforePort = {
             Segmented(listOf(WbEditorKind.SSH, WbEditorKind.WEB, WbEditorKind.GRAFANA), kind,
@@ -397,21 +398,13 @@ internal fun WbServiceSheet(device: String, services: List<ru.adsrv.frpjump.wbcl
         showPort = kind == WbEditorKind.WEB,
         showName = kind == WbEditorKind.WEB && number != 80 && existing == null,
         beforeSave = {
-            if (kind == WbEditorKind.GRAFANA) {
-                Text(stringResource(if (!available) R.string.wb_controller_unavailable else when (grafanaStatus) {
-                    WbGrafanaStatus.CHECKING -> R.string.wb_grafana_checking
-                    WbGrafanaStatus.READY -> R.string.wb_grafana_ready
-                    WbGrafanaStatus.UNAVAILABLE -> R.string.wb_grafana_unavailable
-                    WbGrafanaStatus.FAILED -> R.string.wb_grafana_failed
-                }), color = if (grafanaStatus == WbGrafanaStatus.FAILED) colors.error else colors.muted)
-                if (available && grafanaStatus == WbGrafanaStatus.FAILED) TextButton(onClick = onGrafanaRetry, enabled = !busy, modifier = Modifier.testTag("wb_grafana_retry")) { Text(stringResource(R.string.wb_retry)) }
-            }
+            if (saveError) Text(stringResource(R.string.wb_shortcut_save_failed), color = colors.error)
             if (refreshing && kind == WbEditorKind.WEB) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
             if (loadError && kind == WbEditorKind.WEB) {
                 Text(stringResource(R.string.wb_web_services_failed), color = colors.error)
                 TextButton(onClick = onRefresh, enabled = !busy, modifier = Modifier.testTag("wb_service_load_retry")) { Text(stringResource(R.string.wb_retry)) }
             } else if (!available && !refreshing) Text(stringResource(R.string.wb_controller_unavailable), color = colors.error)
-            if (uncertain) {
+            if (uncertain && kind == WbEditorKind.WEB) {
                 Text(stringResource(R.string.wb_web_service_save_uncertain), color = colors.error)
                 TextButton(onClick = onRefresh, enabled = available && !busy && !refreshing, modifier = Modifier.testTag("wb_service_refresh")) { Text(stringResource(R.string.wb_web_services_refresh)) }
             }

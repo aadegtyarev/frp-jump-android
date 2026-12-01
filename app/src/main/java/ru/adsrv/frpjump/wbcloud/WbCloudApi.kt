@@ -52,8 +52,6 @@ data class WbService(val id: String, val port: Int, val name: String = "", val d
 private data class WbServiceRequest(val port: Int, val name: String = "")
 
 @Serializable
-private data class WbGrafanaReadiness(val isGrafanaReady: Boolean)
-@Serializable
 private data class WbGrafanaRequest(@SerialName("org_id") val organization: String)
 @Serializable
 private data class WbGrafanaNonce(val nonce: String)
@@ -123,9 +121,6 @@ class WbCloudApi internal constructor(
 
     suspend fun controller(access: String, serial: String): WbControllerDetail =
         WireJson.decodeFromString(call(authorized(access, "controllers", serial).get().build()))
-
-    suspend fun grafanaReady(access: String, organization: String): Boolean =
-        WireJson.decodeFromString<WbGrafanaReadiness>(call(authorized(access, "organizations", organization, "grafana-access").get().build())).isGrafanaReady
 
     suspend fun grafanaNonce(access: String, organization: String): String =
         WireJson.decodeFromString<WbGrafanaNonce>(call(authorized(access, "grafana-session-start")

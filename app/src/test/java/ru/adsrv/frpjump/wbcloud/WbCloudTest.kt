@@ -132,43 +132,17 @@ class WbCloudTest {
         assertEquals(count, requests.size)
     }
 
-    @Test fun grafanaReadinessDistinguishesUnavailableFromLookupFailure() = runBlocking {
-        var detailCode = 200
-        var readyCode = 200
-        var ready = false
-        val api = makeApi { request ->
-            when (request.url.encodedPath) {
-                "/api/v1/organizations/" -> 200 to """[{"id":"org","name":"Org"}]"""
-                "/api/v1/controllers/WB-1/" -> detailCode to """{"id":"controller","serialNumber":"WB-1","organization":{"id":"org"},"isAgentOk":false}"""
-                "/api/v1/organizations/org/grafana-access/" -> readyCode to """{"isGrafanaReady":$ready}"""
-                else -> 500 to "{}"
-            }
-        }
-        val session = WbSession(Memory(), Box(), api).apply { saveInitial(WbIdentity("one", "synthetic@example.invalid"), WbTokens("a", "r")) }
-        val catalog = WbCatalog(session, api)
-        val item = WbSavedTunnel("org", "controller", "WB-1", "Boiler", WbSavedKind.GRAFANA)
-        assertFalse(catalog.grafanaReadyForTarget(item) { true })
-        ready = true
-        assertTrue(catalog.grafanaReadyForTarget(item) { true })
-        detailCode = 500
-        assertTrue(runCatching { catalog.grafanaReadyForTarget(item) { true } }.isFailure)
-        detailCode = 200; readyCode = 500
-        assertTrue(runCatching { catalog.grafanaReadyForTarget(item) { true } }.isFailure)
-    }
-
     @Test fun grafanaUsesFreshNonceForExactOfflineControllerAndStrictOrigin() = runBlocking {
         val requests = mutableListOf<Request>()
         var nonce = 0
         var organization = "org"
-        var ready = true
         var forbidden = false
         val api = makeApi { request ->
             requests += request
             when (request.url.encodedPath) {
                 "/api/v1/organizations/" -> 200 to """[{"id":"org","name":"Org"}]"""
                 "/api/v1/controllers/WB-1/" -> 200 to """{"id":"controller","serialNumber":"WB-1","organization":{"id":"$organization"},"isAgentOk":false}"""
-                "/api/v1/organizations/org/grafana-access/" -> if (forbidden) 403 to "{}" else 200 to """{"isGrafanaReady":$ready}"""
-                "/api/v1/grafana-session-start/" -> 200 to """{"nonce":"secret${++nonce}"}"""
+                "/api/v1/grafana-session-start/" -> if (forbidden) 403 to "{}" else 200 to """{"nonce":"secret${++nonce}"}"""
                 else -> 500 to "{}"
             }
         }
@@ -178,6 +152,7 @@ class WbCloudTest {
         val one = (catalog.openTarget("profile", item) { true } as WbOpenedTarget.Web).target
         val two = (catalog.openTarget("profile", item) { true } as WbOpenedTarget.Web).target
         assertNotEquals(one.url, two.url)
+        assertTrue(requests.none { it.url.encodedPath.endsWith("/grafana-access/") })
         assertTrue(validGrafanaStart("WB-1", one.url))
         assertFalse(one.toString().contains("secret"))
         val request = requests.last { it.url.encodedPath == "/api/v1/grafana-session-start/" }
@@ -191,10 +166,8 @@ class WbCloudTest {
         val count = nonce
         organization = "other"
         try { catalog.openTarget("profile", item) { true }; fail() } catch (_: Exception) { }
-        organization = "org"; ready = false
-        try { catalog.openTarget("profile", item) { true }; fail() } catch (_: Exception) { }
         assertEquals(count, nonce)
-        ready = true; forbidden = true
+        organization = "org"; forbidden = true
         try { catalog.openTarget("profile", item) { true }; fail() } catch (_: Exception) { }
         assertEquals(count, nonce)
         assertFalse(catalog.view.value.reauthentication)

@@ -183,7 +183,7 @@ controller and any configured service, then requests a grant without creating
 a service. The browser verifies the dedicated HTTPS origin for that controller
 and port and uses the same account storage and navigation rules as HomeUI.
 
-The same form always offers SSH, Web and Grafana. SSH has no port or name field; Web retains its port and name draft when switching kinds and identifies HomeUI, an existing service or a new service. Grafana shows checking, available, unavailable or a failed check with Retry; it can be saved only when WB Cloud reports that the controller's organization has access. It opens historical and current metrics in the shared
+The same form always offers SSH, Web and Grafana. SSH has no port or name field; Web retains its port and name draft when switching kinds and identifies HomeUI, an existing service or a new service. Grafana can be saved as a local shortcut without a readiness check; Open obtains a fresh cloud handoff and reports an error if it fails. It opens historical and current metrics in the shared
 account-isolated browser, with the selected controller passed to Grafana even if
 that controller is offline. Opening and retrying require a fresh session handoff
 for the exact profile, organization and controller. The handoff stays in memory;

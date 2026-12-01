@@ -108,7 +108,7 @@ class WbServiceFormTest {
             FrpJumpTheme(mode = ThemeMode.DARK) {
                 WbServiceSheet("Boiler", emptyList(), false, false, false, true,
                     onDismiss = {}, onSave = { saved = it }, onRefresh = {},
-                    grafanaStatus = WbGrafanaStatus.READY, servicesAvailable = false)
+                    servicesAvailable = false)
             }
         }
         compose.onNodeWithText("Grafana").performClick()
@@ -119,11 +119,35 @@ class WbServiceFormTest {
         assertEquals(WbSaveChoice.Grafana, saved)
     }
 
+    @Test fun webServicesAreRequestedOnlyWhenWebIsSelected() {
+        var webSelections = 0
+        var saved: WbSaveChoice? = null
+        val restoration = androidx.compose.ui.test.junit4.StateRestorationTester(compose)
+        restoration.setContent {
+            FrpJumpTheme(mode = ThemeMode.DARK) {
+                WbServiceSheet("Boiler", emptyList(), false, false, false, true,
+                    onDismiss = {}, onSave = { saved = it }, onRefresh = {}, servicesAvailable = false,
+                    onWebSelected = { webSelections++ })
+            }
+        }
+        compose.runOnIdle { assertEquals(0, webSelections) }
+        compose.onNodeWithText("Grafana").performClick()
+        compose.onNodeWithTag("wb_service_save").performScrollTo().assertIsEnabled().performClick()
+        compose.runOnIdle {
+            assertEquals(WbSaveChoice.Grafana, saved)
+            assertEquals(0, webSelections)
+        }
+        compose.onNodeWithText(compose.activity.getString(R.string.kind_web)).performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(1, webSelections) }
+        restoration.emulateSavedInstanceStateRestore()
+        compose.runOnIdle { assertEquals(2, webSelections) }
+    }
+
     @Test fun allCloudKindsStayVisibleAndWebDraftSurvivesSwitches() {
         compose.setContent {
             FrpJumpTheme(mode = ThemeMode.DARK) {
                 WbServiceSheet("Boiler", emptyList(), false, false, false, true,
-                    onDismiss = {}, onSave = {}, onRefresh = {}, grafanaStatus = WbGrafanaStatus.UNAVAILABLE)
+                    onDismiss = {}, onSave = {}, onRefresh = {})
             }
         }
         compose.onNodeWithTag("wb_service_port").assertDoesNotExist()
@@ -139,33 +163,24 @@ class WbServiceFormTest {
         compose.waitForIdle()
         compose.onNodeWithText("Grafana").performScrollTo().assertIsDisplayed().performClick()
         compose.onNodeWithText("Grafana").assertIsSelected()
-        compose.onNodeWithText(compose.activity.getString(R.string.wb_grafana_unavailable)).performScrollTo().assertIsDisplayed()
-        compose.onNodeWithTag("wb_service_save").assertIsNotEnabled()
-        capture("wb-grafana-unavailable")
+        compose.onNodeWithTag("wb_service_save").performScrollTo().assertIsEnabled()
+        capture("wb-grafana-local-save")
         compose.onNodeWithText(compose.activity.getString(R.string.kind_web)).performScrollTo().assertIsDisplayed().performClick()
         compose.onAllNodes(hasSetTextAction())[0].assert(hasText("8081"))
         compose.onAllNodes(hasSetTextAction())[1].assert(hasText("Draft"))
         capture("wb-web-draft")
     }
 
-    @Test fun grafanaFailureOffersExplicitRetryAndShowsChecking() {
-        var status by mutableStateOf(WbGrafanaStatus.FAILED)
-        var retries = 0
+    @Test fun localGrafanaSaveFailureRemainsVisibleAndRetryable() {
         compose.setContent {
             FrpJumpTheme(mode = ThemeMode.DARK) {
                 WbServiceSheet("Boiler", emptyList(), false, false, false, true,
-                    onDismiss = {}, onSave = {}, onRefresh = {}, grafanaStatus = status,
-                    onGrafanaRetry = { retries++; status = WbGrafanaStatus.CHECKING })
+                    onDismiss = {}, onSave = {}, onRefresh = {}, saveError = true)
             }
         }
         compose.onNodeWithText("Grafana").performClick()
-        compose.onNodeWithText(compose.activity.getString(R.string.wb_grafana_failed)).performScrollTo().assertIsDisplayed()
-        capture("wb-grafana-failed")
-        compose.onNodeWithTag("wb_grafana_retry").performScrollTo().performClick()
-        assertEquals(1, retries)
-        compose.onNodeWithText(compose.activity.getString(R.string.wb_grafana_checking)).performScrollTo().assertIsDisplayed()
-        compose.onNodeWithTag("wb_service_save").assertIsNotEnabled()
-        capture("wb-grafana-checking")
+        compose.onNodeWithText(compose.activity.getString(R.string.wb_shortcut_save_failed)).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("wb_service_save").performScrollTo().assertIsEnabled()
     }
 
     @Test fun frpSheetStartsWithSshAndSavesWithConnectNow() {
