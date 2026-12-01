@@ -16,6 +16,9 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
@@ -114,14 +117,21 @@ class TabMenuAndNamesTest {
 
     private fun text(id: Int, vararg args: Any) = compose.activity.getString(id, *args)
 
-    private fun start(devices: List<String> = listOf("A", "B"), initialId: Int = 1, mode: ru.adsrv.frpjump.settings.ThemeMode = ru.adsrv.frpjump.settings.ThemeMode.SYSTEM) {
+    private fun start(devices: List<String> = listOf("A", "B"), initialId: Int = 1, mode: ru.adsrv.frpjump.settings.ThemeMode = ru.adsrv.frpjump.settings.ThemeMode.SYSTEM, cloud: Boolean = false, cloudFirst: Boolean = false, cloudIndex: Int? = null) {
         val app = compose.activity.application as FrpJumpApp
         val env = SshEnvironment(SshKeyStore(Memory(), unusedBox), SshPasswords(Memory(), unusedBox), { "synthetic" }, TmuxNames(Memory()))
         lateinit var registry: SshSessions
         compose.runOnUiThread {
             registry = SshSessions(app, app.notices, env, flowOf(emptySet()), scope, hidden = app.pendingUndo.hidden)
             sessions = registry
-            for (device in devices) registry.open("synthetic-profile", HostKeyStore(Memory()), device, 22, 9, "u", SshAuth.Key)
+            fun openCloud() { registry.openWb(ru.adsrv.frpjump.wbcloud.WbTerminalTarget("cloud", "org", "controller", "WB-001", "Long synthetic controller name"),
+                "root", opener = { kotlinx.coroutines.awaitCancellation() }) }
+            val cloudAt = cloudIndex ?: if (cloudFirst) 0 else devices.size
+            devices.forEachIndexed { index, device ->
+                if (cloud && index == cloudAt) openCloud()
+                registry.open("synthetic-profile", HostKeyStore(Memory()), device, 22, 9, "u", SshAuth.Key)
+            }
+            if (cloud && cloudAt == devices.size) openCloud()
         }
         val all = OpenSessions(registry.through, registry::throughNow, flowOf(emptyList()), { emptyList() }, app.pendingUndo.hidden)
         val closer = SessionCloser(app.pendingUndo, closeTerminal = { registry.close(it) }, closeMqtt = {})
@@ -134,6 +144,45 @@ class TabMenuAndNamesTest {
             }
         }
         compose.waitForIdle()
+    }
+
+    @Test fun selectedMixedProviderTabKeepsNeighborVisibleInBothDirections() {
+        start(devices = listOf("A", "B", "C"), initialId = 4, mode = ru.adsrv.frpjump.settings.ThemeMode.DARK, cloud = true)
+        val cloud = compose.onNodeWithContentDescription("root · Long synthetic controller name · 1, " + text(R.string.terminal_state_connecting))
+        cloud.assertIsDisplayed().assertIsSelected()
+        tab("C").assertIsDisplayed()
+        val stripBounds = compose.onNode(hasScrollToIndexAction()).getBoundsInRoot()
+        val cloudBounds = cloud.getBoundsInRoot()
+        val room = (stripBounds.right - stripBounds.left - (cloudBounds.right - cloudBounds.left) - 8.dp).coerceAtLeast(0.dp)
+        assertTrue("The preceding tab should remain visible when there is room", cloudBounds.left - stripBounds.left >= minOf(32.dp, room))
+        capture("mixed-wb-selected")
+        tab("C").performClick().assertIsSelected()
+        capture("mixed-frp-selected")
+        cloud.performClick().assertIsSelected()
+        tab("C").assertIsDisplayed()
+    }
+
+    @Test fun selectingMiddleWbTabKeepsPreviousTabVisibleUnderOverflow() {
+        start(devices = listOf("A", "B", "C", "D", "E", "F"), initialId = 4,
+            mode = ru.adsrv.frpjump.settings.ThemeMode.DARK, cloud = true, cloudIndex = 3)
+        val cloud = compose.onNodeWithContentDescription("root · Long synthetic controller name · 1, " + text(R.string.terminal_state_connecting))
+        cloud.assertIsDisplayed().assertIsSelected()
+        val stripBounds = compose.onNode(hasScrollToIndexAction()).getBoundsInRoot()
+        val cloudBounds = cloud.getBoundsInRoot()
+        val room = (stripBounds.right - stripBounds.left - (cloudBounds.right - cloudBounds.left) - 8.dp).coerceAtLeast(0.dp)
+        assertTrue("The preceding tab should remain visible when there is room", cloudBounds.left - stripBounds.left >= minOf(32.dp, room))
+        tab("C").assertIsDisplayed()
+        capture("mixed-wb-middle-overflow")
+    }
+
+    @Test fun openingFrpAfterWbKeepsBothOwnersVisible() {
+        start(devices = listOf("A"), initialId = 2, mode = ru.adsrv.frpjump.settings.ThemeMode.DARK, cloud = true, cloudFirst = true)
+        tab("A").assertIsDisplayed().assertIsSelected()
+        val cloud = compose.onNodeWithContentDescription("root · Long synthetic controller name · 1, " + text(R.string.terminal_state_connecting))
+        cloud.assertIsDisplayed()
+        capture("mixed-frp-opened-last")
+        cloud.performClick().assertIsSelected()
+        tab("A").assertIsDisplayed()
     }
 
     private fun automatic(device: String) = tabLabel("u", device, 22, 1)

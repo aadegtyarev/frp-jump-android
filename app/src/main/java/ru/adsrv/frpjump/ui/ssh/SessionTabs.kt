@@ -2,6 +2,7 @@ package ru.adsrv.frpjump.ui.ssh
 
 import ru.adsrv.frpjump.ui.AppDropdownMenu
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.background
@@ -19,6 +20,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialogDefaults
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.window.DialogWindowProvider
 import android.view.WindowManager
 import androidx.compose.foundation.layout.PaddingValues
@@ -48,6 +50,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.focus.FocusRequester
@@ -86,6 +89,8 @@ import ru.adsrv.frpjump.ssh.checkTabName
 import ru.adsrv.frpjump.ui.AppDialog
 import ru.adsrv.frpjump.ui.AppTheme
 import ru.adsrv.frpjump.ui.Field
+import kotlinx.coroutines.flow.first
+import kotlin.math.roundToInt
 
 /** What the session tabs do; ids are [SshSession.id]s. */
 class SessionTabActions(
@@ -165,8 +170,34 @@ fun TerminalSessionTabs(list: List<TerminalTabPresentation>, selectedId: Int, ac
     val colors = AppTheme.colors
     val row = rememberLazyListState()
     val at = list.indexOfFirst { it.id == selectedId }
-    // A tab picked or opened off screen comes into view.
-    LaunchedEffect(selectedId, at) { if (at >= 0) row.animateScrollToItem(at) }
+    val neighborPeek = with(LocalDensity.current) { 48.dp.toPx() }
+    val leadingInset = with(LocalDensity.current) { 8.dp.toPx() }
+    // Reveal the selected tab without pinning it at the leading edge and hiding its neighbor.
+    LaunchedEffect(selectedId, at, neighborPeek) {
+        if (at < 0) return@LaunchedEffect
+        snapshotFlow { row.layoutInfo.visibleItemsInfo }.first { it.isNotEmpty() }
+        val layout = row.layoutInfo
+        val item = layout.visibleItemsInfo.firstOrNull { it.index == at }
+        when {
+            item == null -> row.animateScrollToItem(at, if (at > 0) -neighborPeek.roundToInt() else 0)
+            item.offset + item.size > layout.viewportEndOffset -> {
+                val room = (layout.viewportEndOffset - layout.viewportStartOffset - item.size).coerceAtLeast(0)
+                val peek = if (at > 0) minOf(neighborPeek, room.toFloat()) else 0f
+                row.animateScrollBy(item.offset + item.size - layout.viewportEndOffset + peek)
+            }
+            item.offset < layout.viewportStartOffset -> row.animateScrollBy((item.offset - layout.viewportStartOffset).toFloat())
+        }
+        if (at > 0) {
+            val current = row.layoutInfo
+            val selected = current.visibleItemsInfo.firstOrNull { it.index == at }
+            if (selected != null && selected.offset + selected.size > current.viewportEndOffset) {
+                row.animateScrollBy((selected.offset + selected.size - current.viewportEndOffset).toFloat())
+            } else if (selected != null && selected.offset <= current.viewportStartOffset + leadingInset) {
+                val room = (current.viewportEndOffset - selected.offset - selected.size).coerceAtLeast(0)
+                row.animateScrollBy(-minOf(neighborPeek, room.toFloat()))
+            }
+        }
+    }
     var renamingId by rememberSaveable { mutableStateOf<Int?>(null) }
     Row(
         Modifier

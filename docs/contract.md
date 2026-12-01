@@ -513,7 +513,7 @@ all profiles) and an optional imported one (tried first), host keys pinned per p
 only on "remember", several sessions at once. A row of snippets (saved
 commands, owner-defined) above the extra keys; the sessions as a row of tabs
 above the terminal, where "+" opens another session to the same device with
-the same login (long press: as another user). The selected tab carries a small
+the same login (long press: as another user). The strip reveals the selected tab while keeping adjacent tabs discoverable when space permits; it remains scrollable in both directions. The selected tab carries a small
 ▾: a tap on it, or a long press on any tab, opens the tab's menu (Rename…,
 Close session; for an ended session Reconnect and Change login; with password
 login Use key login; for a live one Log in as another user). The same actions
