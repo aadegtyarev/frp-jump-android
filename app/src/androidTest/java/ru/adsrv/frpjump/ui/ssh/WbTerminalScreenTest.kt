@@ -169,6 +169,38 @@ class WbTerminalScreenTest {
         job.cancel()
     }
 
+    @Test fun failedAdmissionKeepsEndedTabAndAdmittedChannelReplacesIt() {
+        val app = compose.activity.application as FrpJumpApp
+        val job = SupervisorJob()
+        val scope = CoroutineScope(job + Dispatchers.Main)
+        val env = SshEnvironment(SshKeyStore(Memory(), box), SshPasswords(Memory(), box), { "synthetic" }, TmuxNames(Memory()))
+        val registry = SshSessions(app, app.notices, env, flowOf(emptySet()), scope, hidden = app.pendingUndo.hidden)
+        val target = WbTerminalTarget("cloud", "org", "id-1", "WB-001", "Controller")
+        lateinit var old: ru.adsrv.frpjump.ssh.WbTransport
+        compose.runOnIdle { old = registry.openWb(target, "root", opener = { throw java.io.IOException("synthetic refusal") }) }
+        compose.waitUntil(5_000) { old.state.value is SshState.Ended }
+        compose.runOnIdle {
+            try {
+                registry.openWb(target, "root", replaceId = old.id, opener = { throw java.io.IOException("synthetic refusal") })
+                org.junit.Assert.fail("Replacement must be admitted first")
+            } catch (_: IllegalArgumentException) { }
+        }
+        assertEquals(old, registry.ownerTabs.value.single())
+        val socket = Socket()
+        val connection = WbTerminalSession().apply {
+            attach(socket)
+            listener.onOpen(socket, Response.Builder().request(socket.request()).protocol(Protocol.HTTP_1_1).code(101).message("synthetic").build())
+        }
+        val admitted = kotlinx.coroutines.runBlocking { ru.adsrv.frpjump.wbcloud.wbAdmittedChannel({ true }) { connection } }
+        compose.runOnIdle {
+            val replacement = registry.openWb(target, "root", replaceId = old.id, first = admitted, opener = { error("not used") })
+            assertEquals(replacement, registry.ownerTabs.value.single())
+            assertEquals(SshState.Open, replacement.state.value)
+            registry.close(replacement.id)
+        }
+        job.cancel()
+    }
+
     private fun capture(name: String) {
         compose.waitForIdle()
         runCatching { InstrumentationRegistry.getInstrumentation().uiAutomation.waitForIdle(350, 3_000) }

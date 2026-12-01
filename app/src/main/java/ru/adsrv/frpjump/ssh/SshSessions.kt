@@ -200,6 +200,7 @@ class SshSessions(
         ownerAccess: () -> Boolean = { false },
         authMethod: SshAuthMethod? = null,
     ): WbTransport {
+        require(replaceId == null || first != null) { "WB replacement requires an admitted channel" }
         val old = replaceId?.let { replaced ->
             checkNotNull(tabs.value.filterIsInstance<WbTransport>().firstOrNull {
                 it.id == replaced && it.target == target && it.state.value is SshState.Ended

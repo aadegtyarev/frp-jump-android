@@ -43,11 +43,34 @@ class WbSshLoginTest {
         assertEquals("legacy", exact.password("root"))
         exact.admitted("root", "new", true)
         assertEquals("root" to "new", exact.automaticLogin())
+        assertNull(exact.automaticLogin("other-user"))
+        memory.remember("[\"org\",\"id\",\"WB-1\"]", 0, ru.adsrv.frpjump.ssh.SshLogin("root", ru.adsrv.frpjump.ssh.SshAuthMethod.KEY))
+        assertNull(exact.automaticLogin())
+        assertEquals("root" to "new", exact.automaticLogin("root"))
         assertNull(WbSshLogin("p", "org", "other", "WB-1", memory, passwords).automaticLogin())
         assertNull(WbSshLogin("p", "org", "id", "WB-2", memory, passwords).automaticLogin())
         exact.forgetPassword("root")
         assertNull(exact.password("root"))
         assertNull(exact.automaticLogin())
+    }
+
+    @Test fun `legacy promotion requires the same source and does not overwrite or resurrect`() {
+        val passwords = SshPasswords(MemoryStorage(), FakeKeystore().box("ssh"))
+        val memory = SshLoginMemory(MemoryStorage())
+        val legacy = "[\"org\",\"WB-1\"]"
+        val exact = WbSshLogin("p", "org", "id", "WB-1", memory, passwords)
+        passwords.remember("p", legacy, 0, "root", "legacy")
+        val choice = checkNotNull(exact.passwordChoice("root"))
+        exact.admittedSaved("root", choice)
+        assertEquals("root" to "legacy", exact.automaticLogin())
+        exact.forgetPassword("root")
+        exact.admittedSaved("root", choice)
+        assertNull(exact.automaticLogin())
+        passwords.remember("p", legacy, 0, "root", "legacy")
+        val old = checkNotNull(exact.passwordChoice("root"))
+        exact.admitted("root", "new", true)
+        exact.admittedSaved("root", old)
+        assertEquals("root" to "new", exact.automaticLogin())
     }
 
     @Test fun `forgetting profile removes its cloud passwords`() {

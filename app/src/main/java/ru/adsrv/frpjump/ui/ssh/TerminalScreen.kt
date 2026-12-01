@@ -179,7 +179,7 @@ fun TerminalScreen(
     keyLoginTarget: (SshSession) -> KeyInstallTarget?,
     /** Tests only: stands in for "the tab is Open" and for the system picker, which an emulator without an SSH server cannot reach. */
     imageHooks: ImageEntryHooks? = null,
-    onWbLogin: (WbTransport, Boolean) -> Unit = { _, _ -> },
+    onWbLogin: (WbTransport, Boolean, Boolean) -> Unit = { _, _, _ -> },
     onOpenWbFiles: ((WbTransport) -> Unit)? = null,
 ) {
     val all by sessions.ownerTabs.collectAsStateWithLifecycle()
@@ -266,7 +266,7 @@ fun TerminalScreen(
     var loginReplaces by rememberSaveable { mutableStateOf(false) }
     fun changeLogin(id: Int) {
         val tab = list.firstOrNull { it.id == id }
-        if (tab is WbTransport) onWbLogin(tab, true) else {
+        if (tab is WbTransport) onWbLogin(tab, true, true) else {
             loginReplaces = true
             loginLikeId = id
         }
@@ -311,7 +311,7 @@ fun TerminalScreen(
     }
     fun reconnectTab(id: Int) {
         val tab = list.firstOrNull { it.id == id }
-        if (tab is WbTransport) onWbLogin(tab, true) else sessions.reconnect(id)?.let { selectSession(it.id) }
+        if (tab is WbTransport) onWbLogin(tab, true, false) else sessions.reconnect(id)?.let { selectSession(it.id) }
     }
     val tabActions = SessionTabActions(
         select = { selectSession(it) },
@@ -320,7 +320,7 @@ fun TerminalScreen(
         changeLogin = ::changeLogin,
         // The same login at once; a refused one, or a remembered password since forgotten, needs the dialog.
         add = {
-            if (selected is WbTransport) onWbLogin(selected, false)
+            if (selected is WbTransport) onWbLogin(selected, false, false)
             else if (selectedFrp != null && reusesLogin(selectedFrp.auth, selectedFrp.authRefused) { sessions.hasRememberedPassword(selectedFrp, selectedFrp.user) }) {
                 openedOrGone(sessions.openLike(selectedFrp.id))
             } else {
@@ -329,7 +329,7 @@ fun TerminalScreen(
             }
         },
         addAs = {
-            if (selected is WbTransport) onWbLogin(selected, false) else {
+            if (selected is WbTransport) onWbLogin(selected, false, true) else {
                 loginReplaces = false
                 loginLikeId = selected.id
             }
@@ -337,7 +337,7 @@ fun TerminalScreen(
         // From a tab's menu: the login dialog for that tab's device and port, as "+" long press does for the selected one.
         logInAs = { id ->
             val tab = list.firstOrNull { it.id == id }
-            if (tab is WbTransport) onWbLogin(tab, false) else {
+            if (tab is WbTransport) onWbLogin(tab, false, true) else {
                 loginReplaces = false
                 loginLikeId = id
             }
