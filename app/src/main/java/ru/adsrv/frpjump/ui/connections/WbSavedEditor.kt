@@ -10,8 +10,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import ru.adsrv.frpjump.wbcloud.*
 
-internal enum class WbGrafanaStatus { CHECKING, READY, UNAVAILABLE, FAILED }
-
 /** One scoped/global editor; all reads and mutations remain with the captured cloud owner. */
 @Composable
 internal fun WbSavedEditor(target: WbSavedTunnel, catalog: WbCatalog, owner: () -> Boolean,
@@ -21,22 +19,22 @@ internal fun WbSavedEditor(target: WbSavedTunnel, catalog: WbCatalog, owner: () 
     val catalogView by catalog.view.collectAsStateWithLifecycle()
     val available = !catalogView.reauthentication && owner()
     var services by remember(target, catalog) { mutableStateOf<List<WbService>?>(null) }
+    var wantsServices by remember(target, catalog) { mutableStateOf(false) }
     var loading by remember(target, catalog) { mutableStateOf(false) }
     var error by remember(target, catalog) { mutableStateOf(false) }
+    var saveError by remember(target, catalog) { mutableStateOf(false) }
     var saving by remember(target, catalog) { mutableStateOf(false) }
     var uncertain by remember(target, catalog) { mutableStateOf(false) }
-    var grafanaStatus by remember(target, catalog) { mutableStateOf(WbGrafanaStatus.CHECKING) }
-    var grafanaJob by remember(target, catalog) { mutableStateOf<Job?>(null) }
     var job by remember(target, catalog) { mutableStateOf<Job?>(null) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var started by remember(lifecycle) { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) }
     DisposableEffect(lifecycle, target, catalog) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_START) started = true
-            if (event == Lifecycle.Event.ON_STOP) { started = false; job?.cancel(); grafanaJob?.cancel(); grafanaStatus = WbGrafanaStatus.CHECKING; services = null }
+            if (event == Lifecycle.Event.ON_STOP) { started = false; job?.cancel(); services = null }
         }
         lifecycle.addObserver(observer)
-        onDispose { lifecycle.removeObserver(observer); job?.cancel(); grafanaJob?.cancel() }
+        onDispose { lifecycle.removeObserver(observer); job?.cancel() }
     }
     fun load() {
         if (!owner() || loading || saving) return
@@ -51,36 +49,24 @@ internal fun WbSavedEditor(target: WbSavedTunnel, catalog: WbCatalog, owner: () 
             finally { loading = false }
         }
     }
-    LaunchedEffect(started, loading, services, error, available) {
+    LaunchedEffect(started, loading, services, error, available, wantsServices, saving) {
         if (!available) job?.cancel()
-        else if (started && services == null && !loading && !error) load()
-    }
-    fun checkGrafana() {
-        if (!started || !owner() || grafanaJob?.isActive == true) return
-        grafanaStatus = WbGrafanaStatus.CHECKING
-        grafanaJob = coroutine.launch {
-            try {
-                val ready = catalog.grafanaReadyForTarget(target, owner)
-                if (owner()) grafanaStatus = if (ready) WbGrafanaStatus.READY else WbGrafanaStatus.UNAVAILABLE
-            } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { grafanaStatus = WbGrafanaStatus.FAILED }
-        }
-    }
-    LaunchedEffect(started, target, catalog, available) {
-        if (!available) grafanaJob?.cancel() else if (started) checkGrafana()
+        else if (started && wantsServices && services == null && !loading && !saving && !error) load()
     }
     fun allowed(choice: WbSaveChoice): Boolean = when (choice) {
         WbSaveChoice.Ssh -> canSave(WbSavedKind.SSH, null)
         WbSaveChoice.HomeUi -> canSave(WbSavedKind.HOME_UI, null)
-        WbSaveChoice.Grafana -> grafanaStatus == WbGrafanaStatus.READY && canSave(WbSavedKind.GRAFANA, null)
+        WbSaveChoice.Grafana -> canSave(WbSavedKind.GRAFANA, null)
         is WbSaveChoice.Existing -> canSave(WbSavedKind.WEB_SERVICE, choice.service.port)
         is WbSaveChoice.NewWeb -> canSave(WbSavedKind.WEB_SERVICE, choice.port)
     }
     fun save(choice: WbSaveChoice) {
-        if (!owner() || saving || uncertain || (choice is WbSaveChoice.Existing || choice is WbSaveChoice.NewWeb) && services == null || !allowed(choice)) return
+        if (!owner() || saving || (choice is WbSaveChoice.Existing || choice is WbSaveChoice.NewWeb) && (uncertain || services == null) || !allowed(choice)) return
         job?.cancel()
         job = coroutine.launch {
-            saving = true; uncertain = true
+            saving = true
+            saveError = false
+            if (choice is WbSaveChoice.NewWeb) uncertain = true
             try {
                 val service = when (choice) {
                     is WbSaveChoice.NewWeb -> catalog.addServiceForTarget(target, choice.port, choice.name) { owner() && allowed(choice) }.also { check(it.port == choice.port) }
@@ -96,10 +82,11 @@ internal fun WbSavedEditor(target: WbSavedTunnel, catalog: WbCatalog, owner: () 
                 check(owner())
                 onSave(target.copy(kind = kind, serviceId = service?.id, port = service?.port, title = service?.displayName?.take(64).orEmpty()))
                 if (owner()) { uncertain = false; onDismiss() }
-            } catch (e: CancellationException) { throw e } catch (_: Exception) { }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { if (owner() && choice !is WbSaveChoice.NewWeb) saveError = true }
             finally { saving = false }
         }
     }
-    WbServiceSheet(target.deviceTitle, services.orEmpty(), saving, uncertain, available && (loading || services == null && !error), available,
-        onDismiss = { if (!saving) onDismiss() }, onSave = ::save, onRefresh = ::load, loadError = error, canSave = ::allowed, grafanaStatus = grafanaStatus, onGrafanaRetry = ::checkGrafana, servicesAvailable = services != null)
+    WbServiceSheet(target.deviceTitle, services.orEmpty(), saving, uncertain, available && wantsServices && (loading || services == null && !error), available,
+        onDismiss = { if (!saving) onDismiss() }, onSave = ::save, onRefresh = ::load, loadError = error, saveError = saveError, canSave = ::allowed, onWebSelected = { wantsServices = true }, servicesAvailable = services != null)
 }

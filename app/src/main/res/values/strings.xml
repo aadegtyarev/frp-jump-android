@@ -1754,8 +1754,5 @@
     <string name="wb_web_home_hint">HomeUI is the default web service.</string>
     <string name="wb_web_existing_hint">This port is already configured; save it to add it to your list.</string>
     <string name="wb_web_new_hint">Save to configure a new web service on this port.</string>
-    <string name="wb_grafana_checking">Checking Grafana availability…</string>
-    <string name="wb_grafana_ready">Grafana is available.</string>
-    <string name="wb_grafana_unavailable">Grafana is unavailable for this organization.</string>
-    <string name="wb_grafana_failed">Could not check Grafana availability.</string>
+    <string name="wb_shortcut_save_failed">Could not save the shortcut.</string>
 </resources>

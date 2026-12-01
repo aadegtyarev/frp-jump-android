@@ -93,15 +93,10 @@ class WbCatalog(private val session: WbSession, private val api: WbCloudApi) : D
         !snapshot.reauthentication && id !in denied && snapshot.organizations.orEmpty().any { it.id == id }
 
     /** Revalidate a saved target without changing the organization selected on Devices. */
-    internal suspend fun confirmSaved(item: WbSavedTunnel, owner: () -> Boolean): Boolean = confirmSavedChecked(item, owner, false)
-
-    private suspend fun confirmSavedChecked(item: WbSavedTunnel, owner: () -> Boolean, throwOnFailure: Boolean): Boolean {
+    internal suspend fun confirmSaved(item: WbSavedTunnel, owner: () -> Boolean): Boolean {
         return try {
         if (!item.valid() || !owner()) return false
-        if (view.value.organizations == null && !lock.withLock { if (view.value.organizations != null) true else loadOrganizations(owner) }) {
-            if (throwOnFailure && owner() && view.value.error != null) throw IOException("WB organization lookup failed")
-            return false
-        }
+        if (view.value.organizations == null && !lock.withLock { if (view.value.organizations != null) true else loadOrganizations(owner) }) return false
         if (!terminalOrganizationAllowed(item.organization, view.value, emptySet())) return false
         val confirmed = session.request { access ->
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
@@ -117,29 +112,14 @@ class WbCatalog(private val session: WbSession, private val api: WbCloudApi) : D
         }
         if (confirmed && item.kind != WbSavedKind.GRAFANA) terminalDeniedOrganizations.update { it - item.organization }
         confirmed
-    } catch (e: WbReauthenticationRequired) { lock.withLock { fail(e) }; if (throwOnFailure) throw e else false }
+    } catch (e: WbReauthenticationRequired) { lock.withLock { fail(e) }; false }
       catch (e: CancellationException) { throw e }
-      catch (e: Exception) { if (throwOnFailure) throw e else false }
-    }
-
-    /** Readiness is an optional organization capability and may be checked while offline. */
-    internal suspend fun grafanaReadyForTarget(target: WbSavedTunnel, owner: () -> Boolean): Boolean {
-        val exact = target.copy(kind = WbSavedKind.GRAFANA, serviceId = null, port = null)
-        if (!confirmSavedChecked(exact, owner, throwOnFailure = true)) return false
-        return try {
-            session.request { access ->
-                kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                check(owner())
-                api.grafanaReady(access, target.organization)
-            }
-        } catch (e: WbReauthenticationRequired) { lock.withLock { fail(e) }; throw e }
+      catch (_: Exception) { false }
     }
 
     /** Called after exact identity confirmation; a fresh handoff is minted for each explicit Open/retry. */
     internal suspend fun openGrafana(profile: String, target: WbSavedTunnel, owner: () -> Boolean): WbWebTarget = try {
         session.request { access ->
-            kotlinx.coroutines.currentCoroutineContext().ensureActive()
-            check(owner() && api.grafanaReady(access, target.organization))
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
             check(owner())
             val nonce = api.grafanaNonce(access, target.organization)
