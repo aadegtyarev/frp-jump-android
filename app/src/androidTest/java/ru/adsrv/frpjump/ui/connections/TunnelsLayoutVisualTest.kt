@@ -274,6 +274,22 @@ class TunnelsLayoutVisualTest {
         org.junit.Assert.assertEquals(0, opened)
     }
 
+    @Test fun sshMenuChangeLoginUsesExplicitAction() {
+        var changes = 0
+        var opens = 0
+        compose.setContent {
+            FrpJumpTheme(mode = ThemeMode.DARK) {
+                WbTargetCard(ru.adsrv.frpjump.wbcloud.WbSavedKind.SSH, "", null, true, "wb_ssh_card", "wb_terminal",
+                    onOpen = { opens++ }, onRemove = {}, onChangeLogin = { changes++ })
+            }
+        }
+        compose.onNodeWithTag("wb_saved_menu").performClick()
+        shot("wb-ssh-change-login-menu")
+        compose.onNodeWithText(compose.activity.getString(ru.adsrv.frpjump.R.string.terminal_change_login)).performClick()
+        org.junit.Assert.assertEquals(1, changes)
+        org.junit.Assert.assertEquals(0, opens)
+    }
+
     @Test fun selectedDeviceHasAdjacentFilterAndReset() {
         host(false, emptyDevice = true)
         val picker = compose.onNodeWithTag("tunnels_devices_filter").getBoundsInRoot()

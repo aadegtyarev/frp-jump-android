@@ -23,14 +23,30 @@ internal class WbSshLogin(
     fun login(): SshLogin = logins.stored(device, port) ?: logins.get(legacyDevice, port)
     fun automaticLogin(user: String? = null): Pair<String, String>? {
         val login = logins.stored(device, port) ?: return null
+        if (user == null && login.method != SshAuthMethod.PASSWORD) return null
         val selected = user ?: login.user
         return passwords.get(profile, device, port, selected)?.let { selected to it }
     }
     fun hasPassword(user: String): Boolean = passwords.has(profile, device, port, user) || passwords.has(profile, legacyDevice, port, user)
-    fun password(user: String): String? = passwords.get(profile, device, port, user) ?: passwords.get(profile, legacyDevice, port, user)
-    fun forgetPassword(user: String) {
+    class PasswordChoice(val value: String, val legacy: Boolean)
+    fun passwordChoice(user: String): PasswordChoice? = synchronized(passwords) {
+        passwords.get(profile, device, port, user)?.let { PasswordChoice(it, false) }
+            ?: passwords.get(profile, legacyDevice, port, user)?.let { PasswordChoice(it, true) }
+    }
+    fun password(user: String): String? = passwordChoice(user)?.value
+    fun forgetPassword(user: String) = synchronized(passwords) {
         passwords.forget(profile, device, port, user)
         passwords.forget(profile, legacyDevice, port, user)
+    }
+
+    /** Promote a deliberately used legacy password only while the same value is still current. */
+    fun admittedSaved(user: String, choice: PasswordChoice) = synchronized(passwords) {
+        val exact = passwords.get(profile, device, port, user)
+        if (!choice.legacy && exact == choice.value) logins.remember(device, port, SshLogin(user, SshAuthMethod.PASSWORD))
+        else if (choice.legacy && exact == null && passwords.get(profile, legacyDevice, port, user) == choice.value) {
+            passwords.remember(profile, device, port, user, choice.value)
+            logins.remember(device, port, SshLogin(user, SshAuthMethod.PASSWORD))
+        }
     }
 
     /** Call only after authentication and admission of the native session. */

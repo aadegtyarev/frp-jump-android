@@ -27,6 +27,7 @@ data class WbCardUi(val openRow: OpenRow, val onSelect: (() -> Unit)?, val devic
 @Composable
 internal fun WbSavedCard(row: WbSavedRow, catalog: WbCatalog?, owner: () -> Boolean,
     onWeb: (WbWebTarget) -> Unit, onTerminal: (WbTerminalTarget) -> Unit, onFiles: (WbTerminalTarget) -> Unit,
+    onChangeLogin: (WbTerminalTarget) -> Unit = {},
     localOwner: () -> Boolean = owner, liveTerminal: () -> Boolean = { false }, ui: WbCardUi,
     terminal: ru.adsrv.frpjump.ssh.WbTransport? = null,
     onFavorite: () -> Unit, onAsk: (() -> Unit)?, onRemove: suspend (WbSavedTunnel) -> Unit) {
@@ -79,6 +80,7 @@ internal fun WbSavedCard(row: WbSavedRow, catalog: WbCatalog?, owner: () -> Bool
                 filesEnabled = !busy && catalog != null && freshAllowed(view), favorite = row.item.favorite,
                 deviceName = ui.deviceName, revealed = revealed, onCloseReveal = ui.openRow::close, onSelect = ui.onSelect,
                 onFavorite = onFavorite, onAsk = onAsk, terminal = terminal,
+                onChangeLogin = if (row.item.kind == WbSavedKind.SSH && !busy && catalog != null && freshAllowed(view)) ({ if (admitted()) onChangeLogin(target) }) else null,
                 onRemove = { coroutine.launch { try { if (localOwner()) onRemove(row.item) } catch (e: CancellationException) { throw e } catch (_: Exception) { snackbar.showSnackbar(failed) } } })
         }
         if (busy) { CircularProgressIndicator(); TextButton(onClick = { job?.cancel() }) { Text(stringResource(R.string.cancel)) } }

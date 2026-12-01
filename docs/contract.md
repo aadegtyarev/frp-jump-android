@@ -208,7 +208,7 @@ and controller. An explicitly remembered password is sealed on the phone only
 after the channel opens, scoped to that profile, organization, controller ID and
 serial, and SSH user. A new Terminal or Files connection tries this password
 once and offers the shared sign-in dialog if it is unavailable or rejected.
-The automatic attempt is cancellable. Password records keyed by serial without
+The automatic attempt is cancellable. Terminal + and Reconnect use the originating tab's user and do not switch a key-authenticated tab to a password; Change login always asks. An explicitly used legacy password is promoted only after admission if that same saved value is still current and no exact password has replaced it. Password records keyed by serial without
 a controller ID require confirmation in sign-in. Either password can be forgotten
 there. For key sign-in, the dialog explains
 that it sends the selected private key file and its optional passphrase to the

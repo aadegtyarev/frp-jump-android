@@ -99,7 +99,7 @@ internal fun WbTargetCard(kind: WbSavedKind, title: String, port: Int?, enabled:
     onOpen: () -> Unit, onFiles: (() -> Unit)? = null, onRemove: (() -> Unit)? = null, filesEnabled: Boolean = enabled,
     favorite: Boolean = false, deviceName: String? = null, revealed: Boolean = false, onCloseReveal: () -> Unit = {},
     onSelect: (() -> Unit)? = null, onFavorite: (() -> Unit)? = null, onAsk: (() -> Unit)? = null,
-    terminal: ru.adsrv.frpjump.ssh.WbTransport? = null) {
+    terminal: ru.adsrv.frpjump.ssh.WbTransport? = null, onChangeLogin: (() -> Unit)? = null) {
     val colors = AppTheme.colors
     val ssh = kind == WbSavedKind.SSH
     val terminalState = terminal?.state?.collectAsStateWithLifecycle()?.value
@@ -142,6 +142,7 @@ internal fun WbTargetCard(kind: WbSavedKind, title: String, port: Int?, enabled:
                             Icon(androidx.compose.material.icons.Icons.Filled.MoreVert, null, tint = colors.muted, modifier = Modifier.size(size * 0.56f))
                         }
                         ru.adsrv.frpjump.ui.AppDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            if (onChangeLogin != null) DropdownMenuItem(text = { Text(stringResource(R.string.terminal_change_login)) }, onClick = { menu = false; onChangeLogin() })
                             if (onFavorite != null) FavoriteAskMenuItems(favorite, onAsk = onAsk?.let { ask -> { menu = false; ask() } }, onFavorite = { menu = false; onFavorite() })
                             DropdownMenuItem(text = { Text(stringResource(R.string.wb_remove_saved)) }, onClick = { menu = false; onRemove() })
                         }
