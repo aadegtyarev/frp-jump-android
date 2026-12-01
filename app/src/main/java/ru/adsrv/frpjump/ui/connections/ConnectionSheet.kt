@@ -347,15 +347,16 @@ private enum class WbEditorKind { SSH, WEB, GRAFANA }
 @Composable
 internal fun WbServiceSheet(device: String, services: List<ru.adsrv.frpjump.wbcloud.WbService>, busy: Boolean, uncertain: Boolean, refreshing: Boolean, available: Boolean,
     onDismiss: () -> Unit, onSave: (WbSaveChoice) -> Unit, onRefresh: () -> Unit, loadError: Boolean = false,
-    canSave: (WbSaveChoice) -> Boolean = { true }, grafanaReady: Boolean = false, servicesAvailable: Boolean = true) {
+    canSave: (WbSaveChoice) -> Boolean = { true }, grafanaStatus: WbGrafanaStatus = WbGrafanaStatus.CHECKING,
+    onGrafanaRetry: () -> Unit = {}, servicesAvailable: Boolean = true) {
     var kind by rememberSaveable(device) { mutableStateOf(WbEditorKind.SSH) }
-    var port by rememberSaveable(device) { mutableStateOf("22") }
+    var port by rememberSaveable(device) { mutableStateOf("80") }
     var name by rememberSaveable(device) { mutableStateOf("") }
     val number = port.toIntOrNull()
     val existing = services.firstOrNull { it.port == number }
     val choice = when {
-        kind == WbEditorKind.GRAFANA && grafanaReady -> WbSaveChoice.Grafana
-        kind == WbEditorKind.SSH && number == 22 -> WbSaveChoice.Ssh
+        kind == WbEditorKind.GRAFANA && grafanaStatus == WbGrafanaStatus.READY -> WbSaveChoice.Grafana
+        kind == WbEditorKind.SSH -> WbSaveChoice.Ssh
         kind == WbEditorKind.WEB && number == 80 -> WbSaveChoice.HomeUi
         kind == WbEditorKind.WEB && existing != null -> WbSaveChoice.Existing(existing)
         kind == WbEditorKind.WEB && number != null && ru.adsrv.frpjump.wbcloud.validWbServicePort(number) && services.size < 20 -> WbSaveChoice.NewWeb(number, name.trim())
@@ -365,19 +366,24 @@ internal fun WbServiceSheet(device: String, services: List<ru.adsrv.frpjump.wbcl
     ConnectionEditor(
         title = stringResource(R.string.new_connection), device = device, busy = busy, onDismiss = onDismiss,
         port = port, onPort = { port = it }, portLabel = stringResource(if (kind == WbEditorKind.SSH) R.string.port_on_device else R.string.wb_web_service_port), portEnabled = !busy && kind == WbEditorKind.WEB,
-        portProblem = if (port.isNotEmpty() && choice == null) stringResource(if (services.size >= 20) R.string.wb_web_service_limit else R.string.wb_web_service_invalid) else null,
+        portProblem = if (kind == WbEditorKind.WEB && port.isNotEmpty() && choice == null) stringResource(if (services.size >= 20) R.string.wb_web_service_limit else R.string.wb_web_service_invalid) else null,
         portTag = "wb_service_port", name = name, onName = { name = it }, nameLimit = 64,
         nameLabel = stringResource(R.string.wb_web_service_name), nameEnabled = !busy, nameTag = "wb_service_name",
         saveEnabled = available && choice != null && canSave(choice) && !busy && !uncertain &&
             (choice !is WbSaveChoice.Existing && choice !is WbSaveChoice.NewWeb || servicesAvailable && !refreshing),
         onSave = { choice?.let(onSave) }, saveTag = "wb_service_save",
         beforePort = {
-            Segmented(listOf(WbEditorKind.SSH, WbEditorKind.WEB) + if (grafanaReady) listOf(WbEditorKind.GRAFANA) else emptyList(), kind,
+            Segmented(listOf(WbEditorKind.SSH, WbEditorKind.WEB, WbEditorKind.GRAFANA), kind,
                 label = { when (it) { WbEditorKind.SSH -> kindLabel(PortKind.SSH); WbEditorKind.WEB -> kindLabel(PortKind.WEB); WbEditorKind.GRAFANA -> stringResource(R.string.wb_grafana) } }, enabled = !busy) {
-                kind = it; port = if (it == WbEditorKind.SSH) "22" else "80"; name = ""
+                kind = it
             }
         },
         portExtra = {
+            if (kind == WbEditorKind.WEB) Text(stringResource(when {
+                number == 80 -> R.string.wb_web_home_hint
+                existing != null -> R.string.wb_web_existing_hint
+                else -> R.string.wb_web_new_hint
+            }), color = colors.muted, fontSize = 13.sp)
             if (kind == WbEditorKind.WEB && services.isNotEmpty()) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     services.forEach { service ->
@@ -388,11 +394,20 @@ internal fun WbServiceSheet(device: String, services: List<ru.adsrv.frpjump.wbcl
                 }
             }
         },
-        showPort = kind != WbEditorKind.GRAFANA,
-        showName = kind != WbEditorKind.GRAFANA,
+        showPort = kind == WbEditorKind.WEB,
+        showName = kind == WbEditorKind.WEB && number != 80 && existing == null,
         beforeSave = {
-            if (refreshing) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
-            if (loadError) {
+            if (kind == WbEditorKind.GRAFANA) {
+                Text(stringResource(if (!available) R.string.wb_controller_unavailable else when (grafanaStatus) {
+                    WbGrafanaStatus.CHECKING -> R.string.wb_grafana_checking
+                    WbGrafanaStatus.READY -> R.string.wb_grafana_ready
+                    WbGrafanaStatus.UNAVAILABLE -> R.string.wb_grafana_unavailable
+                    WbGrafanaStatus.FAILED -> R.string.wb_grafana_failed
+                }), color = if (grafanaStatus == WbGrafanaStatus.FAILED) colors.error else colors.muted)
+                if (available && grafanaStatus == WbGrafanaStatus.FAILED) TextButton(onClick = onGrafanaRetry, enabled = !busy, modifier = Modifier.testTag("wb_grafana_retry")) { Text(stringResource(R.string.wb_retry)) }
+            }
+            if (refreshing && kind == WbEditorKind.WEB) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+            if (loadError && kind == WbEditorKind.WEB) {
                 Text(stringResource(R.string.wb_web_services_failed), color = colors.error)
                 TextButton(onClick = onRefresh, enabled = !busy, modifier = Modifier.testTag("wb_service_load_retry")) { Text(stringResource(R.string.wb_retry)) }
             } else if (!available && !refreshing) Text(stringResource(R.string.wb_controller_unavailable), color = colors.error)

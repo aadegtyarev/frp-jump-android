@@ -54,24 +54,24 @@ internal fun wbScopedRow(scope: WbDeviceScope, view: WbCatalogView): DeviceRow? 
 @Composable
 internal fun WbTunnelsPanel(scope: WbDeviceScope, catalog: WbCatalog?, routeProfile: String?, query: String,
     isOwner: () -> Boolean, savedItems: List<WbSavedTunnel>, storeAvailable: Boolean,
-    onAdd: (WbDeviceScope, DeviceRow) -> Unit, savedContent: @Composable (WbSavedRow) -> Unit, showAdd: Boolean = true) {
+    onAdd: (WbDeviceScope, DeviceRow) -> Unit, savedContent: @Composable (WbSavedRow) -> Unit, showAdd: Boolean = true, visibleKeys: Set<String>? = null) {
     val view by (catalog?.view ?: remember { kotlinx.coroutines.flow.MutableStateFlow(WbCatalogView()) }).collectAsStateWithLifecycle()
     val row = if (routeProfile == scope.profile) wbScopedRow(scope, view) else null
     val canAdd = storeAvailable && isOwner() && row != null && !row.stale && !row.disabled
     Column(Modifier.fillMaxWidth().testTag("wb_tunnels"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (!storeAvailable) Text(stringResource(R.string.wb_saved_unavailable), color = AppTheme.colors.error)
-        WbScopedContent(scope, row, query, savedItems, canAdd, { row?.let { onAdd(scope, it) } }, savedContent, showAdd)
+        WbScopedContent(scope, row, query, savedItems, canAdd, { row?.let { onAdd(scope, it) } }, savedContent, showAdd, visibleKeys)
     }
 }
 
 /** The selected controller and global list consume the same saved rows and cards. */
 @Composable
 internal fun WbScopedContent(scope: WbDeviceScope, row: DeviceRow?, query: String, savedItems: List<WbSavedTunnel>,
-    canAdd: Boolean, onAdd: () -> Unit, savedContent: @Composable (WbSavedRow) -> Unit, showAdd: Boolean = true) {
+    canAdd: Boolean, onAdd: () -> Unit, savedContent: @Composable (WbSavedRow) -> Unit, showAdd: Boolean = true, visibleKeys: Set<String>? = null) {
     val rows = savedItems.filter { it.organization == scope.organization && it.controller == scope.name && it.serial == scope.serial }
         .map { WbSavedRow(scope.profile, it) }
     val context = androidx.compose.ui.platform.LocalContext.current
-    val matches = rows.filter { wbSavedMatches(it, query, context) }
+    val matches = rows.filter { (visibleKeys == null || it.selectionKey() in visibleKeys) && wbSavedMatches(it, query, context) }
     val title = row?.label?.takeIf { it.isNotBlank() } ?: rows.firstOrNull()?.item?.deviceTitle ?: scope.serial
     val addLabel = stringResource(R.string.tunnels_add_for, title, scope.profile)
     val ordered = matches.filter { it.item.favorite } + matches.filterNot { it.item.favorite }
@@ -90,7 +90,8 @@ internal fun WbScopedContent(scope: WbDeviceScope, row: DeviceRow?, query: Strin
         }
         if (favoriteCount == ordered.size) heading()
         if (rows.isEmpty() && showAdd) TunnelEmpty(addLabel, enabled = canAdd, onAdd = onAdd)
-        else if (rows.isNotEmpty() && matches.isEmpty()) Text(stringResource(R.string.connections_no_match, query.trim()), color = AppTheme.colors.muted)
+        else if (rows.isNotEmpty() && matches.isEmpty() && !(visibleKeys != null && query.isNotBlank() && rows.any { wbSavedMatches(it, query, context) }))
+        Text(stringResource(R.string.connections_no_match, query.trim()), color = AppTheme.colors.muted)
     }
 }
 
@@ -99,7 +100,7 @@ internal fun WbTargetCard(kind: WbSavedKind, title: String, port: Int?, enabled:
     onOpen: () -> Unit, onFiles: (() -> Unit)? = null, onRemove: (() -> Unit)? = null, filesEnabled: Boolean = enabled,
     favorite: Boolean = false, deviceName: String? = null, revealed: Boolean = false, onCloseReveal: () -> Unit = {},
     onSelect: (() -> Unit)? = null, onFavorite: (() -> Unit)? = null, onAsk: (() -> Unit)? = null,
-    terminal: ru.adsrv.frpjump.ssh.WbTransport? = null, onChangeLogin: (() -> Unit)? = null) {
+    terminal: ru.adsrv.frpjump.ssh.WbTransport? = null, onChangeLogin: (() -> Unit)? = null, active: Boolean = false) {
     val colors = AppTheme.colors
     val ssh = kind == WbSavedKind.SSH
     val terminalState = terminal?.state?.collectAsStateWithLifecycle()?.value
@@ -128,7 +129,7 @@ internal fun WbTargetCard(kind: WbSavedKind, title: String, port: Int?, enabled:
         onClick = { if (revealed) onCloseReveal() else onOpen() }, onLongClick = onSelect?.let { { whenClosed(it) } })
         else if (onSelect != null) Modifier.pointerInput(onSelect) { detectTapGestures(onLongPress = { onSelect() }) }
         else Modifier.connectionCardActivation(false, label, onClick = onOpen))
-    ConnectionCardSurface(active = false, modifier = cardModifier) {
+    ConnectionCardSurface(active = active, modifier = cardModifier) {
         ConnectionCardLayout(showActions = true, dimmed = !enabled,
             header = {
                 Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
@@ -156,12 +157,14 @@ internal fun WbTargetCard(kind: WbSavedKind, title: String, port: Int?, enabled:
             body = {
                 if (detail != null) Text(detail, color = colors.muted, fontSize = 14.sp)
                 if (ssh) {
-                    val status = when (terminalState) {
-                        ru.adsrv.frpjump.ssh.SshState.Open -> stringResource(R.string.terminal_state_open)
-                        ru.adsrv.frpjump.ssh.SshState.Connecting -> stringResource(R.string.terminal_state_connecting)
+                    val connecting = !active && terminalState == ru.adsrv.frpjump.ssh.SshState.Connecting
+                    val status = when {
+                        active -> stringResource(R.string.terminal_state_open)
+                        connecting -> stringResource(R.string.terminal_state_connecting)
                         else -> stringResource(R.string.wb_no_open_sessions)
                     }
-                    Text(if (terminalState == ru.adsrv.frpjump.ssh.SshState.Open || terminalState == ru.adsrv.frpjump.ssh.SshState.Connecting) "${stringResource(R.string.terminal)} · $status" else status, color = if (terminalState == ru.adsrv.frpjump.ssh.SshState.Open) colors.accent else colors.muted, fontSize = 14.sp)
+                    Text(if (active || connecting) "${stringResource(R.string.terminal)} · $status" else status,
+                        color = if (active) colors.accent else colors.muted, fontSize = 14.sp)
                 }
             },
             actions = {

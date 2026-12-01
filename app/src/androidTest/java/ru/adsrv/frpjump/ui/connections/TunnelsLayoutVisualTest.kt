@@ -7,9 +7,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasContentDescription
@@ -166,7 +169,7 @@ class TunnelsLayoutVisualTest {
                     ConnectionsContent(ConnectionsUiState(loaded = true), emptyList(), emptyMap(), ui, actions,
                         arrayListOf("wb", scope.profile, scope.organization, scope.name, scope.serial), {},
                         onlyOn, { onlyOn = it }, {}, { it() }, {}, {}, {}, {},
-                        cloudContent = { _, query, _, _ -> androidx.compose.foundation.layout.Column {
+                        cloudContent = { _, query, _, _, _ -> androidx.compose.foundation.layout.Column {
                             val saved = ru.adsrv.frpjump.wbcloud.WbSavedTunnel(scope.organization, scope.name, scope.serial, "Boiler", ru.adsrv.frpjump.wbcloud.WbSavedKind.SSH)
                             val web = saved.copy(kind = ru.adsrv.frpjump.wbcloud.WbSavedKind.HOME_UI)
                             val savedTunnels = if (hasSavedTunnels.value) listOf(saved, web) else emptyList()
@@ -220,6 +223,60 @@ class TunnelsLayoutVisualTest {
         compose.onNodeWithTag("saved-SSH").assertIsDisplayed()
         compose.onNodeWithTag("tunnels_devices_reset").performClick()
         compose.onNodeWithTag("saved-WEB_SERVICE").assertIsDisplayed()
+    }
+
+    @Test fun scopedWbSearchCanShowInactiveMatches() {
+        val scope = WbDeviceScope("cloud", "org", "controller", "WB-1")
+        val ssh = ru.adsrv.frpjump.wbcloud.WbSavedTunnel("org", "controller", "WB-1", "Boiler", ru.adsrv.frpjump.wbcloud.WbSavedKind.SSH)
+        val web = ssh.copy(kind = ru.adsrv.frpjump.wbcloud.WbSavedKind.WEB_SERVICE, serviceId = "panel", port = 8080, title = "Panel")
+        val rows = listOf(WbSavedRow("cloud", ssh), WbSavedRow("cloud", web))
+        val state = ConnectionsUiState(wbSaved = rows, profileNames = mapOf("cloud" to "Cloud"), loaded = true)
+        var onlyOn by mutableStateOf(true)
+        compose.setContent {
+            FrpJumpTheme(mode = ThemeMode.DARK) {
+                val ui = remember { ConnectionUi() }
+                val actions = remember { RowActions({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, { false }, {}, {}) }
+                Box(Modifier.widthIn(max = 400.dp).fillMaxHeight().background(AppTheme.colors.ground)) {
+                    ConnectionsContent(state, emptyList(), emptyMap(), ui, actions, arrayListOf("wb", "cloud", "org", "controller", "WB-1"), {},
+                        onlyOn, { onlyOn = it }, {}, { it() }, {}, {}, {}, {}, wbActive = setOf(scope),
+                        savedCloudContent = { row, card -> WbTargetCard(row.item.kind, row.item.title, row.item.port, true, "scoped-${row.item.kind}", "scoped-open", {}, active = card.active) },
+                        cloudContent = { _, query, _, visibleKeys, render -> WbScopedContent(scope, null, query, listOf(ssh, web), true, {},
+                            savedContent = { render(it, null) }, visibleKeys = visibleKeys) })
+                }
+            }
+        }
+        compose.onNodeWithTag(TUNNELS_SEARCH_TAG).performClick()
+        compose.onNodeWithTag(TUNNELS_SEARCH_FIELD_TAG).performTextInput("Panel")
+        compose.onNodeWithTag(TUNNELS_SEARCH_FIELD_TAG).performImeAction()
+        compose.onNodeWithTag(TUNNELS_IN_ALL_TAG).performScrollTo().assertIsDisplayed().performClick()
+        compose.onNodeWithTag("scoped-WEB_SERVICE").performScrollTo().assertIsDisplayed()
+        shot("wb-tunnels-scoped-search-recovery")
+    }
+
+    @Test fun activeWbFiltersInactiveFrpAndDoesNotEnableStop() {
+        val frp = Connection("frp-off", "alpha", 22, PortKind.SSH, customName = "Alpha")
+        val cloud = WbSavedRow("cloud", ru.adsrv.frpjump.wbcloud.WbSavedTunnel("org", "controller", "WB-1", "Boiler", ru.adsrv.frpjump.wbcloud.WbSavedKind.SSH, favorite = true))
+        val state = ConnectionsUiState(groups = groupByDevice(connectionRows("work", listOf(frp), TunnelsState()), emptyMap()),
+            wbSaved = listOf(cloud), profileNames = mapOf("work" to "Work", "cloud" to "Cloud"), loaded = true)
+        var onlyOn by mutableStateOf(false)
+        compose.setContent {
+            FrpJumpTheme(mode = ThemeMode.DARK) {
+                val ui = remember { ConnectionUi() }
+                val actions = remember { RowActions({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, { false }, {}, {}) }
+                Box(Modifier.widthIn(max = 400.dp).fillMaxHeight().background(AppTheme.colors.ground)) {
+                    ConnectionsContent(state, emptyList(), emptyMap(), ui, actions, null, {}, onlyOn, { onlyOn = it }, {}, { it() }, {}, {}, {}, {},
+                        wbActive = setOf(WbDeviceScope("cloud", "org", "controller", "WB-1")),
+                        savedCloudContent = { row, card -> WbTargetCard(row.item.kind, row.item.title, row.item.port, true, "active-wb", "active-wb-open", {},
+                            favorite = row.item.favorite, deviceName = card.deviceName, active = card.active) })
+                }
+            }
+        }
+        compose.onNodeWithTag(TUNNELS_STOP_ALL_TAG).assertIsNotEnabled()
+        compose.onNodeWithTag(TUNNELS_FILTER_TAG).performClick()
+        compose.onNodeWithTag("active-wb").assertIsDisplayed()
+        compose.onNodeWithText("${compose.activity.getString(ru.adsrv.frpjump.R.string.terminal)} · ${compose.activity.getString(ru.adsrv.frpjump.R.string.terminal_state_open)}").assertIsDisplayed()
+        compose.onNodeWithTag("tunnel_card_frp-off").assertDoesNotExist()
+        shot("wb-tunnels-active-filter")
     }
 
     @Test fun mixedProviderFavoritesAndSelectionUseOneList() {
