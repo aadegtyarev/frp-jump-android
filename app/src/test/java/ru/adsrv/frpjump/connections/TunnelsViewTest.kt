@@ -46,6 +46,12 @@ class TunnelsViewTest {
         assertEquals(g, off.groups)
     }
 
+    @Test fun `activity from another provider enables filtering of inactive FRP rows`() {
+        val view = tunnelsView(groups(), onlyOn = true, query = "", anyOtherActive = true, label = ::label)
+        assertTrue(view.filtered)
+        assertTrue(view.isEmpty)
+    }
+
     @Test fun `with nothing on the filter is not in effect and all are listed`() {
         val g = groups()
         val view = tunnelsView(g, onlyOn = true, query = "", label = ::label)
@@ -56,27 +62,27 @@ class TunnelsViewTest {
     @Test fun `search runs within the scope with today's matching`() {
         val g = groups(tunnel("wb-kitchen", 22), tunnel("Boiler", 80))
         // A device name keeps all its rows of the scope (the one that is on), a connection's name only itself.
-        assertEquals(listOf("1"), names(tunnelsView(g, true, " KITCH ", ::label).groups))
-        assertEquals(listOf("3"), names(tunnelsView(g, true, "panel", ::label).groups))
+        assertEquals(listOf("1"), names(tunnelsView(g, true, " KITCH ", label = ::label).groups))
+        assertEquals(listOf("3"), names(tunnelsView(g, true, "panel", label = ::label).groups))
         // The same query over all.
-        assertEquals(listOf("1", "2"), names(tunnelsView(g, false, "kitch", ::label).groups))
-        assertNull(tunnelsView(g, false, "kitch", ::label).inAll)
+        assertEquals(listOf("1", "2"), names(tunnelsView(g, false, "kitch", label = ::label).groups))
+        assertNull(tunnelsView(g, false, "kitch", label = ::label).inAll)
     }
 
     @Test fun `a scope that shows nothing but all have matches offers the line with the count`() {
         val g = groups(tunnel("wb-kitchen", 22), tunnel("Boiler", 80))
-        val view = tunnelsView(g, true, "attic", ::label)
+        val view = tunnelsView(g, true, "attic", label = ::label)
         assertTrue(view.groups.isEmpty())
         assertEquals(1, view.inAll)
-        assertEquals(1, tunnelsView(g, true, "z2m", ::label).inAll)
+        assertEquals(1, tunnelsView(g, true, "z2m", label = ::label).inAll)
         // Nothing anywhere: no line.
-        val none = tunnelsView(g, true, "printer", ::label)
+        val none = tunnelsView(g, true, "printer", label = ::label)
         assertTrue(none.groups.isEmpty())
         assertNull(none.inAll)
         // The filter off: the search already looks at all, no line.
-        assertNull(tunnelsView(g, false, "printer", ::label).inAll)
+        assertNull(tunnelsView(g, false, "printer", label = ::label).inAll)
         // A blank query: no line.
-        assertNull(tunnelsView(g, true, "  ", ::label).inAll)
+        assertNull(tunnelsView(g, true, "  ", label = ::label).inAll)
     }
 
     // Favourites: the flag is on the connection; rows of two profiles for the order across them.
@@ -100,7 +106,7 @@ class TunnelsViewTest {
     }
 
     @Test fun `a device with one favourite keeps its other rows in its group`() {
-        val view = tunnelsView(favGroups(setOf("2")), false, "", ::label)
+        val view = tunnelsView(favGroups(setOf("2")), false, "", label = ::label)
         assertEquals(listOf("2"), favs(view))
         assertEquals(listOf("4", "3", "1"), names(view.groups))
         assertEquals(listOf("wb-kitchen"), view.groups.filter { it.name == "wb-kitchen" }.map { it.name })
@@ -108,14 +114,14 @@ class TunnelsViewTest {
 
     @Test fun `without favourites there is no first group and the groups are as before`() {
         val g = favGroups(emptySet())
-        val view = tunnelsView(g, false, "", ::label)
+        val view = tunnelsView(g, false, "", label = ::label)
         assertTrue(view.favorites.isEmpty())
         assertEquals(g, view.groups)
     }
 
     @Test fun `the order of the favourites does not follow the tunnels' state`() {
-        val before = favs(tunnelsView(favGroups(setOf("1", "3")), false, "", ::label))
-        val up = favs(tunnelsView(favGroups(setOf("1", "3"), tunnel("wb-kitchen", 22)), false, "", ::label))
+        val before = favs(tunnelsView(favGroups(setOf("1", "3")), false, "", label = ::label))
+        val up = favs(tunnelsView(favGroups(setOf("1", "3"), tunnel("wb-kitchen", 22)), false, "", label = ::label))
         assertEquals(before, up)
         assertEquals(listOf("3", "1"), up)
     }
@@ -128,31 +134,31 @@ class TunnelsViewTest {
         assertEquals(listOf("1"), favs(view))
         assertEquals(listOf("2"), names(view.groups))
         // With the filter off the off favourite is back.
-        assertEquals(listOf("3", "1"), favs(tunnelsView(g, false, "", ::label)))
+        assertEquals(listOf("3", "1"), favs(tunnelsView(g, false, "", label = ::label)))
     }
 
     @Test fun `search applies to the favourites too, and nothing shows twice`() {
         val g = favGroups(setOf("1", "3"))
         // A device name keeps its rows: the favourite among them goes to the first group, the rest stay below.
-        val kitchen = tunnelsView(g, false, "kitch", ::label)
+        val kitchen = tunnelsView(g, false, "kitch", label = ::label)
         assertEquals(listOf("1"), favs(kitchen))
         assertEquals(listOf("2"), names(kitchen.groups))
-        assertEquals(listOf("3"), favs(tunnelsView(g, false, "panel", ::label)))
-        assertTrue(tunnelsView(g, false, "panel", ::label).groups.isEmpty())
-        assertTrue(tunnelsView(g, false, "printer", ::label).isEmpty)
+        assertEquals(listOf("3"), favs(tunnelsView(g, false, "panel", label = ::label)))
+        assertTrue(tunnelsView(g, false, "panel", label = ::label).groups.isEmpty())
+        assertTrue(tunnelsView(g, false, "printer", label = ::label).isEmpty)
     }
 
     @Test fun `the In all line counts favourites too and a view with only favourites is not empty`() {
         val g = favGroups(setOf("4"), tunnel("wb-kitchen", 22))
-        val view = tunnelsView(g, true, "attic", ::label)
+        val view = tunnelsView(g, true, "attic", label = ::label)
         assertTrue(view.isEmpty)
         assertEquals(1, view.inAll)
-        assertFalse(tunnelsView(g, false, "attic", ::label).isEmpty)
+        assertFalse(tunnelsView(g, false, "attic", label = ::label).isEmpty)
     }
 
     @Test fun `an unsaved tunnel is never a favourite`() {
         val rows = connectionRows("p1", listOf(kitchenSsh.copy(favorite = true)), TunnelsState(tunnels = listOf(tunnel("router", 9000))))
-        val view = tunnelsView(groupByDevice(rows, emptyMap()), false, "", ::label)
+        val view = tunnelsView(groupByDevice(rows, emptyMap()), false, "", label = ::label)
         assertEquals(listOf("1"), favs(view))
         assertEquals(1, view.groups.sumOf { it.rows.size })
     }

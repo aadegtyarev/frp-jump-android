@@ -127,7 +127,7 @@ import ru.adsrv.frpjump.ui.wasOnline
  * device or connection name once there are many.
  */
 typealias WbCardRenderer = @Composable (WbSavedRow, WbCardUi) -> Unit
-typealias WbScopedRenderer = @Composable (WbDeviceScope, String, Boolean, @Composable (WbSavedRow, String?) -> Unit) -> Unit
+typealias WbScopedRenderer = @Composable (WbDeviceScope, String, Boolean, Set<String>?, @Composable (WbSavedRow, String?) -> Unit) -> Unit
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -146,6 +146,7 @@ fun ConnectionsScreen(
     savedCloudContent: WbCardRenderer? = null,
     onAskSelected: ((List<ConnectionRow>, List<WbSavedRow>) -> Boolean)? = null,
     onCloudAdd: (WbSavedRow) -> Unit = {},
+    wbActive: Set<WbDeviceScope> = emptySet(),
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val sessions by vm.actions.sessions.collectAsStateWithLifecycle(emptyList())
@@ -169,7 +170,7 @@ fun ConnectionsScreen(
     ConnectionsContent(state, sessions, grants, ui, actions, scopeRequest, onScopeConsumed, onlyOn, setOnlyOn,
         onPull = vm::pull, onCloudPull = vm::pullCloud, onDisconnectAll = { done -> vm.actions.disconnectAll(done) },
         onDisconnectSelected = vm.actions::disconnectSelected, onForgetAssistant = vm.actions::forgetAssistant,
-        onAdd = { adding = it }, onSettings = onSettings, cloudContent = cloudContent, savedCloudContent = savedCloudContent, onCloudAdd = onCloudAdd, onAskSelected = onAskSelected,
+        onAdd = { adding = it }, onSettings = onSettings, cloudContent = cloudContent, savedCloudContent = savedCloudContent, onCloudAdd = onCloudAdd, onAskSelected = onAskSelected, wbActive = wbActive,
         cloudRefreshing = { scope ->
             val fallback = remember { kotlinx.coroutines.flow.MutableStateFlow(ru.adsrv.frpjump.wbcloud.WbCatalogView()) }
             val view by (vm.cloudCatalog(scope)?.view ?: fallback).collectAsStateWithLifecycle()
@@ -200,6 +201,7 @@ internal fun ConnectionsContent(
     savedCloudContent: WbCardRenderer? = null,
     onAskSelected: ((List<ConnectionRow>, List<WbSavedRow>) -> Boolean)? = null,
     onCloudAdd: (WbSavedRow) -> Unit = {},
+    wbActive: Set<WbDeviceScope> = emptySet(),
     onCloudPull: suspend (WbDeviceScope) -> Unit = {},
     cloudRefreshing: @Composable (WbDeviceScope) -> Boolean = { false },
 ) {
@@ -252,13 +254,19 @@ internal fun ConnectionsContent(
     val actionScope = ru.adsrv.frpjump.connections.filterGroups(scoped, query, label)
     val actionRows = actionScope.flatMap { it.rows }
     val actionActive = selectedTunnelRefs(actionRows, actionRows.map { it.key }.toSet())
-    val count = actionActive.size + if (scope.isEmpty() && query.isBlank()) restoring ?: 0 else 0
-    val view = tunnelsView(scoped, onlyOn, query, label)
+    val stopCount = actionActive.size + if (scope.isEmpty() && query.isBlank()) restoring ?: 0 else 0
     val wbScoped = state.wbSaved.filter { row ->
         if (cloudScope != null) row.profile == cloudScope.profile && row.item.organization == cloudScope.organization && row.item.controller == cloudScope.name && row.item.serial == cloudScope.serial
         else inSavedScope(scope, row)
     }
-    val wbVisible = if (onlyOn && count > 0) emptyList() else wbScoped.filter { wbSavedMatches(it, query, context) }
+    fun wbIsActive(row: WbSavedRow) = row.item.kind == ru.adsrv.frpjump.wbcloud.WbSavedKind.SSH &&
+        WbDeviceScope(row.profile, row.item.organization, row.item.controller, row.item.serial) in wbActive
+    val view = tunnelsView(scoped, onlyOn, query, anyOtherActive = wbScoped.any(::wbIsActive), label = label)
+    val wbMatched = wbScoped.filter { wbSavedMatches(it, query, context) }
+    val count = stopCount + wbMatched.count(::wbIsActive)
+    val wbVisible = if (view.filtered) wbMatched.filter(::wbIsActive) else wbMatched
+    val inAll = if (view.filtered && view.isEmpty && wbVisible.isEmpty() && query.isNotBlank())
+        ((view.inAll ?: 0) + wbMatched.size).takeIf { it > 0 } else null
 
     // The row swiped open, one at a time; Back closes it first. A finger landing anywhere else, a scroll or a pull closes it too.
     val openRow = remember { OpenRow() }
@@ -268,7 +276,7 @@ internal fun ConnectionsContent(
         val selectionLabel = listOf(row.item.title.ifBlank { row.item.kind.name }, row.item.deviceTitle, profileLabel(row.profile, state.profileNames)).joinToString(" · ")
         SelectableTunnelRow(selectionLabel, selected.isNotEmpty(), key in selected,
             onToggle = { selected = if (key in selected) selected - key else selected + key }) {
-            savedCloudContent?.invoke(row, WbCardUi(openRow, { selected = selected + key }, deviceName))
+            savedCloudContent?.invoke(row, WbCardUi(openRow, { selected = selected + key }, deviceName, wbIsActive(row)))
         }
     }
     LaunchedEffect(actionRows, wbVisible) {
@@ -296,6 +304,7 @@ internal fun ConnectionsContent(
             scopeOn = view.filtered,
             filterOn = onlyOn && count > 0,
             count = count,
+            stopCount = stopCount,
             onFilter = setOnlyOn,
             stopBusy = disconnecting,
             onStopAll = {
@@ -370,7 +379,8 @@ internal fun ConnectionsContent(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (cloudScope != null && cloudContent != null) {
-                    item(key = "wb/${cloudScope.profile}/${cloudScope.organization}/${cloudScope.serial}") { cloudContent(cloudScope, query, selected.isNotEmpty(), renderWb) }
+                    inAll?.let { found -> item(key = "in-all") { TunnelsInAll(found) { setOnlyOn(false) } } }
+                    item(key = "wb/${cloudScope.profile}/${cloudScope.organization}/${cloudScope.serial}") { cloudContent(cloudScope, query, selected.isNotEmpty(), if (view.filtered) wbVisible.map { it.selectionKey() }.toSet() else null, renderWb) }
                 } else {
                 item(key = "status") {
                     Column(Modifier.padding(start = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -398,7 +408,7 @@ internal fun ConnectionsContent(
                     item(key = "empty") { Text(stringResource(R.string.connections_empty), fontSize = 14.sp, color = colors.muted, modifier = Modifier.padding(4.dp)) }
                 }
                 // A search that finds nothing says so, rather than leave an empty screen.
-                if ((all.isNotEmpty() || wbScoped.isNotEmpty()) && view.isEmpty && wbVisible.isEmpty()) {
+                if ((all.isNotEmpty() || wbScoped.isNotEmpty()) && view.isEmpty && wbVisible.isEmpty() && inAll == null) {
                     item(key = "no-match") {
                         Text(
                             stringResource(R.string.connections_no_match, query.trim()),
@@ -410,21 +420,7 @@ internal fun ConnectionsContent(
                     }
                 }
                 // Nothing on among the shown, but the tunnels that are off match: one line that turns the filter off.
-                view.inAll?.let { found ->
-                    item(key = "in-all") {
-                        Text(
-                            stringResource(R.string.connections_in_all, found),
-                            color = colors.accent,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .clickable(role = Role.Button) { setOnlyOn(false) }
-                                .padding(horizontal = 4.dp, vertical = 12.dp)
-                                .testTag(TUNNELS_IN_ALL_TAG),
-                        )
-                    }
-                }
+                inAll?.let { found -> item(key = "in-all") { TunnelsInAll(found) { setOnlyOn(false) } } }
                 tunnelRows(view, state, sessions, grants, ui, actions, onForgetAssistant, openRow,
                     scope = scope, query = query, selected = selected,
                     onSelect = { selected = selected + it },
@@ -462,6 +458,13 @@ internal fun ConnectionsContent(
             scope = ArrayList(if (cloudScope != null) listOf(device.profile, device.name) else if (checked) scope.chunked(2).filterNot { it == listOf(device.profile, device.name) }.flatten() else scope + listOf(device.profile, device.name))
         }, onClear = { scope = arrayListOf(); selected = emptySet() }, onDismiss = { filterOpen = false })
 
+}
+
+@Composable
+private fun TunnelsInAll(found: Int, onShowAll: () -> Unit) {
+    Text(stringResource(R.string.connections_in_all, found), color = AppTheme.colors.accent, fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button, onClick = onShowAll)
+            .padding(horizontal = 4.dp, vertical = 12.dp).testTag(TUNNELS_IN_ALL_TAG))
 }
 
 /** Device filter uses the same profile/device identity as the list and routing. */

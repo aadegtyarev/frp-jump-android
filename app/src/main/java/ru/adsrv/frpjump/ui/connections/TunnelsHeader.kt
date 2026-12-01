@@ -113,6 +113,7 @@ fun TunnelsHeader(
     scopeOn: Boolean,
     filterOn: Boolean,
     count: Int,
+    stopCount: Int = count,
     onFilter: (Boolean) -> Unit,
     stopBusy: Boolean,
     onStopAll: () -> Unit,
@@ -129,7 +130,7 @@ fun TunnelsHeader(
         } else {
             HeaderRows(
                 search = { SearchPill(query, onOpenSearch) },
-                capsule = { OnCapsule(filterOn, count, onFilter, stopBusy, onStopAll) },
+                capsule = { OnCapsule(filterOn, count, stopCount, onFilter, stopBusy, onStopAll) },
                 deviceFilter = deviceFilter,
                 settings = { SettingsGear(framed = true, onClick = onSettings) },
             )
@@ -280,12 +281,12 @@ private val TOUCH_TARGET = HeaderTouchHeight
  * TalkBack: "Turn off all tunnels, N".
  */
 @Composable
-private fun OnCapsule(on: Boolean, count: Int, onFilter: (Boolean) -> Unit, busy: Boolean, onStopAll: () -> Unit) {
+private fun OnCapsule(on: Boolean, count: Int, stopCount: Int, onFilter: (Boolean) -> Unit, busy: Boolean, onStopAll: () -> Unit) {
     val colors = AppTheme.colors
     val enabled = count > 0
     val outline = colors.outline
     val filterDescription = stringResource(R.string.connections_only_on, count)
-    val stopDescription = stringResource(R.string.disconnect_all_count, count)
+    val stopDescription = stringResource(R.string.disconnect_all_count, stopCount)
     val filterOn = on && enabled
     val ink = when {
         !enabled -> colors.muted
@@ -349,7 +350,7 @@ private fun OnCapsule(on: Boolean, count: Int, onFilter: (Boolean) -> Unit, busy
         // The thin divider.
         Box(Modifier.fillMaxHeight().padding(vertical = margin).width(1.dp).background(outline))
         // Right: Stop all.
-        val stopEnabled = enabled && !busy
+        val stopEnabled = stopCount > 0 && !busy
         Box(
             Modifier
                 .fillMaxHeight()
@@ -371,7 +372,7 @@ private fun OnCapsule(on: Boolean, count: Int, onFilter: (Boolean) -> Unit, busy
                 contentAlignment = Alignment.Center,
             ) {
                 if (busy) CircularProgressIndicator(Modifier.size(20.dp), color = colors.error, strokeWidth = 2.dp)
-                else Icon(PowerGlyph, contentDescription = null, tint = if (enabled) colors.error else colors.muted, modifier = Modifier.size(22.dp))
+                else Icon(PowerGlyph, contentDescription = null, tint = if (stopCount > 0) colors.error else colors.muted, modifier = Modifier.size(22.dp))
             }
         }
     }

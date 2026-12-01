@@ -106,8 +106,8 @@ data class TunnelsView(val favorites: List<FavoriteRow>, val groups: List<Device
     val isEmpty: Boolean get() = favorites.isEmpty() && groups.isEmpty()
 }
 
-fun tunnelsView(groups: List<DeviceGroup>, onlyOn: Boolean, query: String, label: (ConnectionRow) -> String): TunnelsView {
-    val filtered = onlyOn && groups.any { g -> g.rows.any { it.active } }
+fun tunnelsView(groups: List<DeviceGroup>, onlyOn: Boolean, query: String, anyOtherActive: Boolean = false, label: (ConnectionRow) -> String): TunnelsView {
+    val filtered = onlyOn && (anyOtherActive || groups.any { g -> g.rows.any { it.active } })
     val scope = if (filtered) groups.mapNotNull { g -> g.rows.filter { it.active }.takeIf { it.isNotEmpty() }?.let { g.copy(rows = it) } } else groups
     val shown = filterGroups(scope, query, label)
     val inAll = if (filtered && shown.isEmpty() && query.isNotBlank()) {

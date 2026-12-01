@@ -132,6 +132,30 @@ class WbCloudTest {
         assertEquals(count, requests.size)
     }
 
+    @Test fun grafanaReadinessDistinguishesUnavailableFromLookupFailure() = runBlocking {
+        var detailCode = 200
+        var readyCode = 200
+        var ready = false
+        val api = makeApi { request ->
+            when (request.url.encodedPath) {
+                "/api/v1/organizations/" -> 200 to """[{"id":"org","name":"Org"}]"""
+                "/api/v1/controllers/WB-1/" -> detailCode to """{"id":"controller","serialNumber":"WB-1","organization":{"id":"org"},"isAgentOk":false}"""
+                "/api/v1/organizations/org/grafana-access/" -> readyCode to """{"isGrafanaReady":$ready}"""
+                else -> 500 to "{}"
+            }
+        }
+        val session = WbSession(Memory(), Box(), api).apply { saveInitial(WbIdentity("one", "synthetic@example.invalid"), WbTokens("a", "r")) }
+        val catalog = WbCatalog(session, api)
+        val item = WbSavedTunnel("org", "controller", "WB-1", "Boiler", WbSavedKind.GRAFANA)
+        assertFalse(catalog.grafanaReadyForTarget(item) { true })
+        ready = true
+        assertTrue(catalog.grafanaReadyForTarget(item) { true })
+        detailCode = 500
+        assertTrue(runCatching { catalog.grafanaReadyForTarget(item) { true } }.isFailure)
+        detailCode = 200; readyCode = 500
+        assertTrue(runCatching { catalog.grafanaReadyForTarget(item) { true } }.isFailure)
+    }
+
     @Test fun grafanaUsesFreshNonceForExactOfflineControllerAndStrictOrigin() = runBlocking {
         val requests = mutableListOf<Request>()
         var nonce = 0

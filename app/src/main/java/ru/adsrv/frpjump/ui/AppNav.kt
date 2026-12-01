@@ -425,7 +425,14 @@ fun AppNav() {
             var wbAdding by remember { mutableStateOf<Pair<ru.adsrv.frpjump.ui.connections.WbSavedRow, Boolean>?>(null) }
             var wbPicker by remember { mutableStateOf<Triple<ru.adsrv.frpjump.wbcloud.WbTerminalTarget, () -> Boolean, () -> Boolean>?>(null) }
             val wbTabs by app.ssh.ownerTabs.collectAsStateWithLifecycle()
-            wbTabs.filterIsInstance<WbTransport>().forEach { it.state.collectAsStateWithLifecycle().value }
+            val wbActive = wbTabs.filterIsInstance<WbTransport>().mapNotNull { tab ->
+                val state by tab.state.collectAsStateWithLifecycle()
+                val catalog = profileState.runtimes[tab.profile]?.cloud
+                val access by (remember(tab, catalog) { catalog?.terminalAccess(tab.target) ?: kotlinx.coroutines.flow.flowOf(false) }).collectAsStateWithLifecycle(initialValue = false)
+                tab.target.takeIf { state == SshState.Open && access && tab.allowsOwnerContext() &&
+                    ru.adsrv.frpjump.undo.PendingUndo.sessionKey(SessionKind.TERMINAL, tab.id) !in hiddenWb }
+                    ?.let { ru.adsrv.frpjump.ui.connections.WbDeviceScope(it.profile, it.organization, it.controller, it.serial) }
+            }.toSet()
             fun wbChoices(target: ru.adsrv.frpjump.wbcloud.WbTerminalTarget): List<WbTransport> {
                 val snapshot = app.profiles.runtime(target.profile)?.cloud?.view?.value ?: return emptyList()
                 val fresh = ru.adsrv.frpjump.ui.connections.wbFreshAvailable(
@@ -488,6 +495,7 @@ fun AppNav() {
                 }
                 ConnectionsScreen(
                     vm = connectionsVm,
+                    wbActive = wbActive,
                     scopeRequest = scopeRequest,
                     onScopeConsumed = { entry.savedStateHandle[TUNNEL_SCOPE] = null },
                     onSettings = { nav.openSettings() },
@@ -509,7 +517,7 @@ fun AppNav() {
                     }) else null,
                     savedCloudContent = savedCard,
                     onCloudAdd = { row -> wbAdding = row to true },
-                    cloudContent = { selectedCloud, query, selecting, renderWb ->
+                    cloudContent = { selectedCloud, query, selecting, visibleKeys, renderWb ->
                         val runtime = profileState.runtimes[selectedCloud.profile]
                         val catalog = runtime?.cloud
                         val fallback = remember { kotlinx.coroutines.flow.MutableStateFlow(emptyList<ru.adsrv.frpjump.wbcloud.WbSavedTunnel>()) }
@@ -530,7 +538,7 @@ fun AppNav() {
                                 val names = profileState.index.profiles.associate { it.id to it.name }
                                 val context = if (names.size > 1) "${row.item.deviceTitle} · ${ru.adsrv.frpjump.ui.connections.profileLabel(row.profile, names)}" else row.item.deviceTitle
                                 renderWb(row, context.takeIf { row.item.favorite })
-                            }, showAdd = !selecting)
+                            }, showAdd = !selecting, visibleKeys = visibleKeys)
                     },
                 )
                 wbPicker?.let { (target, owner, freshAllowed) ->

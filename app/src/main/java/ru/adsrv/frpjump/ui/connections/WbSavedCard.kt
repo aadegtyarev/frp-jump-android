@@ -21,7 +21,7 @@ import ru.adsrv.frpjump.R
 import ru.adsrv.frpjump.ui.devices.OpenRow
 import ru.adsrv.frpjump.wbcloud.*
 
-data class WbCardUi(val openRow: OpenRow, val onSelect: (() -> Unit)?, val deviceName: String? = null)
+data class WbCardUi(val openRow: OpenRow, val onSelect: (() -> Unit)?, val deviceName: String? = null, val active: Boolean = false)
 
 /** No network work occurs until Open or Files is explicitly selected. */
 @Composable
@@ -79,7 +79,7 @@ internal fun WbSavedCard(row: WbSavedRow, catalog: WbCatalog?, owner: () -> Bool
                 onOpen = { open(false) }, onFiles = if (row.item.kind == WbSavedKind.SSH) ({ open(true) }) else null,
                 filesEnabled = !busy && catalog != null && freshAllowed(view), favorite = row.item.favorite,
                 deviceName = ui.deviceName, revealed = revealed, onCloseReveal = ui.openRow::close, onSelect = ui.onSelect,
-                onFavorite = onFavorite, onAsk = onAsk, terminal = terminal,
+                onFavorite = onFavorite, onAsk = onAsk, terminal = terminal, active = ui.active,
                 onChangeLogin = if (row.item.kind == WbSavedKind.SSH && !busy && catalog != null && freshAllowed(view)) ({ if (admitted()) onChangeLogin(target) }) else null,
                 onRemove = { coroutine.launch { try { if (localOwner()) onRemove(row.item) } catch (e: CancellationException) { throw e } catch (_: Exception) { snackbar.showSnackbar(failed) } } })
         }

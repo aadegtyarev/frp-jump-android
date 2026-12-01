@@ -4,10 +4,13 @@ import androidx.compose.runtime.*
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import ru.adsrv.frpjump.wbcloud.*
+
+internal enum class WbGrafanaStatus { CHECKING, READY, UNAVAILABLE, FAILED }
 
 /** One scoped/global editor; all reads and mutations remain with the captured cloud owner. */
 @Composable
@@ -15,12 +18,14 @@ internal fun WbSavedEditor(target: WbSavedTunnel, catalog: WbCatalog, owner: () 
     onSave: suspend (WbSavedTunnel) -> Unit, onDismiss: () -> Unit,
     canSave: (WbSavedKind, Int?) -> Boolean = { _, _ -> true }) {
     val coroutine = rememberCoroutineScope()
+    val catalogView by catalog.view.collectAsStateWithLifecycle()
+    val available = !catalogView.reauthentication && owner()
     var services by remember(target, catalog) { mutableStateOf<List<WbService>?>(null) }
     var loading by remember(target, catalog) { mutableStateOf(false) }
     var error by remember(target, catalog) { mutableStateOf(false) }
     var saving by remember(target, catalog) { mutableStateOf(false) }
     var uncertain by remember(target, catalog) { mutableStateOf(false) }
-    var grafanaReady by remember(target, catalog) { mutableStateOf(false) }
+    var grafanaStatus by remember(target, catalog) { mutableStateOf(WbGrafanaStatus.CHECKING) }
     var grafanaJob by remember(target, catalog) { mutableStateOf<Job?>(null) }
     var job by remember(target, catalog) { mutableStateOf<Job?>(null) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -28,7 +33,7 @@ internal fun WbSavedEditor(target: WbSavedTunnel, catalog: WbCatalog, owner: () 
     DisposableEffect(lifecycle, target, catalog) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_START) started = true
-            if (event == Lifecycle.Event.ON_STOP) { started = false; job?.cancel(); grafanaJob?.cancel(); grafanaReady = false; services = null }
+            if (event == Lifecycle.Event.ON_STOP) { started = false; job?.cancel(); grafanaJob?.cancel(); grafanaStatus = WbGrafanaStatus.CHECKING; services = null }
         }
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer); job?.cancel(); grafanaJob?.cancel() }
@@ -46,21 +51,28 @@ internal fun WbSavedEditor(target: WbSavedTunnel, catalog: WbCatalog, owner: () 
             finally { loading = false }
         }
     }
-    LaunchedEffect(started, loading, services, error) {
-        if (started && services == null && !loading && !error && owner()) load()
+    LaunchedEffect(started, loading, services, error, available) {
+        if (!available) job?.cancel()
+        else if (started && services == null && !loading && !error) load()
     }
-    LaunchedEffect(started, target, catalog) {
-        if (started && owner()) {
-            grafanaJob = coroutine.launch {
-                try { grafanaReady = catalog.grafanaReadyForTarget(target, owner) }
-                catch (e: CancellationException) { throw e } catch (_: Exception) { grafanaReady = false }
-            }
+    fun checkGrafana() {
+        if (!started || !owner() || grafanaJob?.isActive == true) return
+        grafanaStatus = WbGrafanaStatus.CHECKING
+        grafanaJob = coroutine.launch {
+            try {
+                val ready = catalog.grafanaReadyForTarget(target, owner)
+                if (owner()) grafanaStatus = if (ready) WbGrafanaStatus.READY else WbGrafanaStatus.UNAVAILABLE
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { grafanaStatus = WbGrafanaStatus.FAILED }
         }
+    }
+    LaunchedEffect(started, target, catalog, available) {
+        if (!available) grafanaJob?.cancel() else if (started) checkGrafana()
     }
     fun allowed(choice: WbSaveChoice): Boolean = when (choice) {
         WbSaveChoice.Ssh -> canSave(WbSavedKind.SSH, null)
         WbSaveChoice.HomeUi -> canSave(WbSavedKind.HOME_UI, null)
-        WbSaveChoice.Grafana -> grafanaReady && canSave(WbSavedKind.GRAFANA, null)
+        WbSaveChoice.Grafana -> grafanaStatus == WbGrafanaStatus.READY && canSave(WbSavedKind.GRAFANA, null)
         is WbSaveChoice.Existing -> canSave(WbSavedKind.WEB_SERVICE, choice.service.port)
         is WbSaveChoice.NewWeb -> canSave(WbSavedKind.WEB_SERVICE, choice.port)
     }
@@ -88,6 +100,6 @@ internal fun WbSavedEditor(target: WbSavedTunnel, catalog: WbCatalog, owner: () 
             finally { saving = false }
         }
     }
-    WbServiceSheet(target.deviceTitle, services.orEmpty(), saving, uncertain, loading || services == null && !error, owner(),
-        onDismiss = { if (!saving) onDismiss() }, onSave = ::save, onRefresh = ::load, loadError = error, canSave = ::allowed, grafanaReady = grafanaReady, servicesAvailable = services != null)
+    WbServiceSheet(target.deviceTitle, services.orEmpty(), saving, uncertain, available && (loading || services == null && !error), available,
+        onDismiss = { if (!saving) onDismiss() }, onSave = ::save, onRefresh = ::load, loadError = error, canSave = ::allowed, grafanaStatus = grafanaStatus, onGrafanaRetry = ::checkGrafana, servicesAvailable = services != null)
 }

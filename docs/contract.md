@@ -183,8 +183,7 @@ controller and any configured service, then requests a grant without creating
 a service. The browser verifies the dedicated HTTPS origin for that controller
 and port and uses the same account storage and navigation rules as HomeUI.
 
-Grafana is offered in the same form when WB Cloud reports that the controller's
-organization has access. It opens historical and current metrics in the shared
+The same form always offers SSH, Web and Grafana. SSH has no port or name field; Web retains its port and name draft when switching kinds and identifies HomeUI, an existing service or a new service. Grafana shows checking, available, unavailable or a failed check with Retry; it can be saved only when WB Cloud reports that the controller's organization has access. It opens historical and current metrics in the shared
 account-isolated browser, with the selected controller passed to Grafana even if
 that controller is offline. Opening and retrying require a fresh session handoff
 for the exact profile, organization and controller. The handoff stays in memory;
@@ -192,7 +191,7 @@ the browser allows only the validated WB metrics origin, and observed loss of
 profile or organization access closes the view. Grafana uses no local port.
 
 WB SSH cards show the WebSocket transport and the
-state of the exact local terminal connection. An admitted terminal can show its
+state of the exact local terminal connection. An owned, accessible open WB terminal gives its saved SSH card the shared active frame and includes it in the active filter and count; connecting, ended, pending-close, Web and Grafana entries do not count as active. An admitted terminal can show its
 username and authentication method. This state describes the terminal session.
 
 The Terminal action returns to an existing tab for the exact controller. It opens
@@ -459,10 +458,10 @@ Quick access to the saved connections of every device.
 - The capsule "● N | ⏻" is one rounded container, 38 dp tall (taller only when a large font needs it), with a thin outline and a thin divider
   between two halves, each with a touch target of at least 48 dp. At 0 the whole capsule is disabled (a muted dot, number and "⏻", no
   actions) and stays in its place, so the header does not move.
-- Left half: a green dot (the "online" colour) and N, the count of tunnels that are on in the device and search scope; the unscoped count includes tunnels being restored across profiles. A tap toggles the filter "only tunnels that are on": on, the list shows only the tunnels that are on, and the half has the
+- Left half: a green dot (the "online" colour) and N, the count of managed FRP tunnels that are on plus saved WB SSH entries with an exact owned open terminal, in the device and search scope; the unscoped count includes tunnels being restored across profiles. A tap toggles the filter "only tunnels that are on": on, the list shows only the tunnels that are on, and the half has the
   tonal accent fill; off, the list shows all. It is remembered (a UI choice in the settings file, with the other display choices) and on the
   first time. At 0 the list shows all. TalkBack: "Only tunnels that are on, N" / «Только включённые, N», a switch with its state.
-- Right half: "⏻" in red stops the active tunnels in the same device and search scope as the count, with Undo. The unscoped action keeps the existing all-profiles and restoration behavior, with a spinner while servers are told. TalkBack:
+- Right half: "⏻" in red stops the active managed FRP tunnels in the same device and search scope, with Undo; WB sessions are not stopped by this action. It is disabled when there are no managed FRP tunnels to stop, even if WB activity makes the count nonzero. The unscoped action keeps the existing all-profiles and restoration behavior, with a spinner while servers are told. TalkBack:
   "Turn off all tunnels, N" / «Выключить все туннели, N».
 - Nothing saved: "No saved tunnels yet. Open a device on Devices and tap
   “Tunnel”."
