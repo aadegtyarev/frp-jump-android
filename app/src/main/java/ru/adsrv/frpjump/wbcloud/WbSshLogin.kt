@@ -20,7 +20,12 @@ internal class WbSshLogin(
     private val legacyDevice = WireJson.encodeToString(listOf(organization, serial))
     private val port = 0
 
-    fun login(): SshLogin = logins.stored(device, port) ?: logins.get(legacyDevice, port)
+    fun key(user: String): ru.adsrv.frpjump.ssh.SshKeyChoice? = logins.wbKey(device, port, user)
+    fun bindingStamp(): Int = logins.changes.value
+    fun admittedKey(user: String, key: ru.adsrv.frpjump.ssh.SshKeyChoice, expectedStamp: Int = bindingStamp()): Boolean =
+        logins.rememberWbKey(device, port, user, key, expectedStamp)
+    fun forgetKey(user: String) = logins.forgetWbKey(device, port, user)
+    fun login(): SshLogin = logins.stored(device, port) ?: logins.stored(legacyDevice, port) ?: SshLogin(method = SshAuthMethod.PASSWORD)
     fun automaticLogin(user: String? = null): Pair<String, String>? {
         val login = logins.stored(device, port) ?: return null
         if (user == null && login.method != SshAuthMethod.PASSWORD) return null

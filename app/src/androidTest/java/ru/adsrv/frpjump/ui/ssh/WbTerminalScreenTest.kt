@@ -169,6 +169,36 @@ class WbTerminalScreenTest {
         job.cancel()
     }
 
+    @Test fun vaultKeyDisclosureCancelAndConfirmUseExactChoice() {
+        val key = SshKeyChoice(SshKeySlot.PHONE, "ssh-ed25519 YWJj synthetic", "revision")
+        var selected: SshKeyChoice? = null
+        var selectedUser: String? = null
+        var remembered = true
+        compose.setContent {
+            CompositionLocalProvider(LocalContext provides localized, LocalConfiguration provides localized.resources.configuration,
+                LocalActivityResultRegistryOwner provides compose.activity) {
+                FrpJumpTheme(mode = ru.adsrv.frpjump.settings.ThemeMode.DARK) {
+                    SshLoginDialog("Controller", SshLogin(method = SshAuthMethod.KEY), { false },
+                        onConnect = { _, _, _, _ -> }, onDismiss = {}, confirmLabel = localized.getString(R.string.wb_sign_in),
+                        wb = WbLoginDialog(onConnect = { _, _, _ -> }, hasPasswordToForget = { false }, onForgetPassword = {}, keys = listOf(key),
+                            onKey = { user, choice, remember -> selectedUser = user; selected = choice; remembered = remember }))
+                }
+            }
+        }
+        compose.onNodeWithText(localized.getString(R.string.phone_key)).performScrollTo().performClick()
+        capture("wb-vault-key-choice")
+        compose.onNodeWithText(localized.getString(R.string.wb_sign_in)).performClick()
+        compose.onNodeWithText(localized.getString(R.string.wb_key_consent_title)).assertIsDisplayed()
+        capture("wb-vault-key-disclosure")
+        compose.onAllNodesWithText(localized.getString(R.string.cancel)).onLast().performClick()
+        assertNull(selected)
+        compose.onNodeWithText(localized.getString(R.string.wb_sign_in)).performClick()
+        compose.onNodeWithText(localized.getString(R.string.key_transfer_continue)).performClick()
+        assertEquals(key, selected)
+        assertEquals("root", selectedUser)
+        assertFalse(remembered)
+    }
+
     @Test fun failedAdmissionKeepsEndedTabAndAdmittedChannelReplacesIt() {
         val app = compose.activity.application as FrpJumpApp
         val job = SupervisorJob()

@@ -1724,12 +1724,6 @@
     <string name="wb_web_update_webview">Update Android System WebView to open the web interface.</string>
     <string name="wb_terminal_failed">Could not open terminal. Check the connection and try again.</string>
     <string name="wb_terminal_sign_in_failed">Could not sign in over SSH. Check the controller username and sign-in details.</string>
-    <string name="wb_key_disclosure">The private key and passphrase are sent to the WB Cloud gateway for sign-in.</string>
-    <string name="wb_files_key_disclosure">The files gateway needs the private key and passphrase for browsing and downloading. They stay in memory while Files is open.</string>
-    <string name="wb_key_choose">Choose private key file</string>
-    <string name="wb_key_chosen">Private key selected · change</string>
-    <string name="wb_key_passphrase">Passphrase (optional)</string>
-    <string name="wb_key_invalid">Could not read a supported private key (maximum 16 KiB).</string>
     <string name="wb_forget_password">Forget saved password</string>
     <string name="wb_save_failed">Could not save the login.</string>
     <string name="wb_forget_failed">Could not forget the password.</string>
@@ -1746,6 +1740,15 @@
     <string name="wb_saved_unavailable">Saved WB Cloud tunnels are unavailable.</string>
     <string name="wb_remove_saved">Remove from list</string>
     <string name="wb_grafana">Grafana</string>
-    <string name="wb_websocket_transport">WebSocket · port 443</string>
+    <string name="wb_ssh_transport">WebSocket</string>
     <string name="wb_no_open_sessions">No open sessions</string>
+    <string name="wb_remember_key">Remember this key for this controller and user</string>
+    <string name="wb_key_consent_title">Send private key to WebSSH</string>
+    <string name="wb_key_consent">%1$s (%4$s) for %3$s on %2$s. The app will send the private key and its passphrase, if set, over HTTPS to WB Cloud WebSSH. Files sends them with file requests.</string>
+    <string name="wb_key_identity_title">Confirm WB WebSSH key</string>
+    <string name="wb_key_identity_subtitle">Confirm sending %1$s to WB Cloud WebSSH for %2$s.</string>
+    <string name="wb_key_screen_lock_required">Set a screen lock to send a key to WB WebSSH.</string>
+    <string name="wb_forget_key">Forget saved key for this controller</string>
+    <string name="wb_key_once">This choice is for this visit only.</string>
+    <string name="wb_key_will_remember">After a successful sign-in, the app will remember this choice and send the key and passphrase on future sign-ins.</string>
 </resources>

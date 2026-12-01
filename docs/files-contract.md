@@ -31,6 +31,9 @@ for visual minimalism. SSH identity and tunnel behavior belong to the
 
 ## WB Cloud
 
+WB WebSSH key access uses the explicitly selected vault key; each Files request resolves that exact slot and identity again and sends the private key and optional passphrase over HTTPS. Removing or replacing it stops later authenticated requests; no key bytes are retained by the visit.
+
+
 An online controller's Files action and the folder icon of its open terminal
 open the shared file screen. The visit starts at the controller's root and
 supports browsing, local name search, opening and downloading files. The

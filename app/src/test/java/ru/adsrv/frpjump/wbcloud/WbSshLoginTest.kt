@@ -84,4 +84,23 @@ class WbSshLoginTest {
         assertNull(first.password("root"))
         assertEquals("two", other.password("root"))
     }
+    @Test fun `vault binding is exact target and user and survives password changes`() {
+        val passwords = SshPasswords(MemoryStorage(), FakeKeystore().box("ssh"))
+        val storage = MemoryStorage()
+        val memory = SshLoginMemory(storage)
+        val target = WbSshLogin("p", "org", "id", "serial", memory, passwords)
+        val key = ru.adsrv.frpjump.ssh.SshKeyChoice(ru.adsrv.frpjump.ssh.SshKeySlot.IMPORTED, "synthetic public", "revision")
+        target.admittedKey("root", key)
+        target.admitted("admin", "password", true)
+        assertEquals(key, target.key("root"))
+        assertNull(target.key("admin"))
+        assertNull(WbSshLogin("p", "org", "other", "serial", memory, passwords).key("root"))
+        assertEquals(key, WbSshLogin("p", "org", "id", "serial", SshLoginMemory(storage), passwords).key("root"))
+        val stale = target.bindingStamp()
+        target.forgetKey("root")
+        assertFalse(target.admittedKey("root", key, stale))
+        assertNull(target.key("root"))
+        assertEquals("password", target.password("admin"))
+    }
+
 }

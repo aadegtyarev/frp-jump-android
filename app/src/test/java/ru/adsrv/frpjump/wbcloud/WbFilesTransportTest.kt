@@ -94,6 +94,28 @@ class WbFilesTransportTest {
         assertTrue(requests.none { it.header("Authorization") != null })
     }
 
+    @Test fun vaultKeyIsResolvedAgainAndUnavailableKeySendsNoLaterRequest() = runBlocking {
+        var requests = 0
+        var allowed = true
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            if (request.method == "POST") requests++
+            if (request.url.encodedPath == "/") reply(request, 200) else
+                reply(request, 200, """{"directory_exists":true,"directory":"/","entries":[]}""".toResponseBody())
+        }.build()
+        val choice = ru.adsrv.frpjump.ssh.SshKeyChoice(ru.adsrv.frpjump.ssh.SshKeySlot.PHONE, "synthetic", "revision")
+        val pemType = "PRIVATE KEY"
+        val auth = WbTerminalAuth.VaultKey(choice) {
+            if (allowed) WbTerminalAuth.PrivateKey("-----BEGIN $pemType-----\nsynthetic\n-----END $pemType-----".toByteArray()) else null
+        }
+        WbFilesTransport(client).openGateway(WbSshGateway(origin, client), "root", auth).use { visit ->
+            assertEquals(1, requests)
+            allowed = false
+            assertNotNull(runCatching { readFolder(visit.fs, "/other") }.exceptionOrNull())
+            assertEquals(1, requests)
+        }
+    }
+
     @Test fun cancellingOneFolderRequestDoesNotCancelAnotherOperation() = runBlocking {
         val entered = CountDownLatch(1)
         val stopped = CountDownLatch(1)

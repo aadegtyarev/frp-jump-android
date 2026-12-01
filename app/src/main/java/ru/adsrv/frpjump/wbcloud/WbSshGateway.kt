@@ -36,16 +36,19 @@ internal class WbSshGateway(private val origin: HttpUrl, client: OkHttpClient) {
     }
 }
 
-internal fun wbSshForm(username: String, auth: WbTerminalAuth): MultipartBody.Builder =
-    MultipartBody.Builder().setType(MultipartBody.FORM).addFormDataPart("username", username).apply {
-        when (auth) {
-            is WbTerminalAuth.Password -> addFormDataPart("password", auth.value)
+internal fun wbSshForm(username: String, auth: WbTerminalAuth): MultipartBody.Builder {
+    val resolved = if (auth is WbTerminalAuth.VaultKey) auth.resolve() ?: throw IOException("WB SSH key unavailable") else auth
+    return MultipartBody.Builder().setType(MultipartBody.FORM).addFormDataPart("username", username).apply {
+        when (resolved) {
+            is WbTerminalAuth.Password -> addFormDataPart("password", resolved.value)
                 .addFormDataPart("privatekey", "").addFormDataPart("passphrase", "")
             is WbTerminalAuth.PrivateKey -> addFormDataPart("password", "")
-                .addFormDataPart("privatekey", "privatekey", auth.body())
-                .addFormDataPart("passphrase", auth.passphrase.orEmpty())
+                .addFormDataPart("privatekey", "privatekey", resolved.body())
+                .addFormDataPart("passphrase", resolved.passphrase.orEmpty())
+            is WbTerminalAuth.VaultKey -> error("Unresolved key")
         }
     }
+}
 
 internal suspend fun <T> wbGatewayRequest(http: OkHttpClient, request: Request, consume: (okhttp3.Response) -> T): T {
     val call = http.newCall(request)

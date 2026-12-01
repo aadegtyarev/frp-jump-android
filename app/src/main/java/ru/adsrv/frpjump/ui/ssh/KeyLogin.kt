@@ -273,33 +273,32 @@ private fun KeyChoiceDialog(title: String, user: String, keys: List<SshKeyChoice
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(stringResource(R.string.key_choose_question, user))
-                Column(Modifier.selectableGroup()) {
-                    keys.forEach { key ->
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 56.dp)
-                                .selectable(selected = key == chosen, role = Role.RadioButton, onClick = { slot = key.slot })
-                                .padding(vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            RadioButton(selected = key == chosen, onClick = null)
-                            Column(Modifier.weight(1f)) {
-                                // The key's mark before its name (the mockup): blue for the phone's, purple for the imported one.
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    KeyMark(key.slot, onTerm = false, describe = false)
-                                    Text(keyTitle(key.slot), fontSize = 16.sp)
-                                }
-                                Text(keySummary(key.publicLine).orEmpty(), fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = colors.muted)
-                            }
-                        }
-                    }
-                }
+                KeyChoiceRows(keys, chosen) { slot = it.slot }
                 Text(stringResource(R.string.key_choose_hint), fontSize = 13.sp, color = colors.muted)
             }
         },
         confirmButton = { TextButton(onClick = { onInstall(chosen) }) { Text(stringResource(R.string.key_choose_confirm)) } },
         dismissButton = { TextButton(onClick = onCancel) { Text(stringResource(R.string.cancel)) } },
     )
+}
+
+/** The shared phone/imported vault choices and their public fingerprints. */
+@Composable
+internal fun KeyChoiceRows(keys: List<SshKeyChoice>, chosen: SshKeyChoice?, onChoose: (SshKeyChoice) -> Unit) {
+    val colors = AppTheme.colors
+    Column(Modifier.selectableGroup()) {
+        keys.forEach { key ->
+            Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).selectable(selected = key == chosen, role = Role.RadioButton, onClick = { onChoose(key) }).padding(vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                RadioButton(selected = key == chosen, onClick = null)
+                Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        KeyMark(key.slot, onTerm = false, describe = false)
+                        Text(keyTitle(key.slot), fontSize = 16.sp)
+                    }
+                    Text(keySummary(key.publicLine).orEmpty(), fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = colors.muted)
+                }
+            }
+        }
+    }
 }
