@@ -30,6 +30,7 @@ class WbTransport internal constructor(
     tabName: TabName? = null,
     private val ownerAccess: () -> Boolean = { false },
     val authMethod: SshAuthMethod? = null,
+    val keyChoice: SshKeyChoice? = null,
 ) : TerminalTab {
     internal fun allowsOwnerContext(): Boolean = ownerAccess()
     override val assistantReference: String = "[terminal:${java.util.UUID.randomUUID()}]"

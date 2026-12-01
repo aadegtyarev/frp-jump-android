@@ -1777,12 +1777,6 @@
     <string name="wb_web_update_webview">Обновите Android System WebView, чтобы открыть веб-интерфейс.</string>
     <string name="wb_terminal_failed">Не удалось открыть терминал. Проверьте подключение и повторите попытку.</string>
     <string name="wb_terminal_sign_in_failed">Не удалось войти по SSH. Проверьте данные для входа на контроллер.</string>
-    <string name="wb_key_disclosure">Для входа закрытый ключ и пароль ключа будут отправлены шлюзу WB Cloud.</string>
-    <string name="wb_files_key_disclosure">Для просмотра папок и скачивания ключ и пароль ключа отправляются шлюзу WB Cloud. Они хранятся в памяти, пока открыты «Файлы».</string>
-    <string name="wb_key_choose">Выбрать файл закрытого ключа</string>
-    <string name="wb_key_chosen">Закрытый ключ выбран · изменить</string>
-    <string name="wb_key_passphrase">Пароль ключа (необязательно)</string>
-    <string name="wb_key_invalid">Не удалось прочитать поддерживаемый закрытый ключ (не более 16 КиБ).</string>
     <string name="wb_forget_password">Забыть сохранённый пароль</string>
     <string name="wb_save_failed">Не удалось сохранить данные входа.</string>
     <string name="wb_forget_failed">Не удалось забыть пароль.</string>
@@ -1799,6 +1793,15 @@
     <string name="wb_saved_unavailable">Сохранённые туннели WB Cloud недоступны.</string>
     <string name="wb_remove_saved">Убрать из списка</string>
     <string name="wb_grafana">Grafana</string>
-    <string name="wb_websocket_transport">WebSocket · порт 443</string>
+    <string name="wb_ssh_transport">WebSocket</string>
     <string name="wb_no_open_sessions">Нет открытых сессий</string>
+    <string name="wb_remember_key">Запомнить ключ для устройства и пользователя</string>
+    <string name="wb_key_consent_title">Отправить закрытый ключ в WebSSH</string>
+    <string name="wb_key_consent">%1$s (%4$s) для %3$s на %2$s. Приложение отправит закрытый ключ и его парольную фразу, если она задана, по HTTPS в WB Cloud WebSSH. В разделе «Файлы» данные отправляются при файловых запросах.</string>
+    <string name="wb_key_identity_title">Подтвердите ключ WB WebSSH</string>
+    <string name="wb_key_identity_subtitle">Подтвердите отправку %1$s в WB Cloud WebSSH для %2$s.</string>
+    <string name="wb_key_screen_lock_required">Чтобы отправить ключ в WB WebSSH, включите блокировку экрана.</string>
+    <string name="wb_forget_key">Забыть сохранённый ключ для устройства</string>
+    <string name="wb_key_once">Выбор действует только для этого подключения.</string>
+    <string name="wb_key_will_remember">После успешного входа приложение запомнит выбор и будет отправлять ключ и парольную фразу при следующих входах.</string>
 </resources>

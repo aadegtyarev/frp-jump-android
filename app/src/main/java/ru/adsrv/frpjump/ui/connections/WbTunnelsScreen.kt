@@ -107,9 +107,13 @@ internal fun WbTargetCard(kind: WbSavedKind, title: String, port: Int?, enabled:
     val shown = if (kind == WbSavedKind.WEB_SERVICE) title.ifBlank { port.toString() }
         else stringResource(if (ssh) R.string.kind_ssh else if (kind == WbSavedKind.GRAFANA) R.string.wb_grafana else R.string.kind_web)
     val detail = when {
-        ssh && terminalState == ru.adsrv.frpjump.ssh.SshState.Open && terminal.authMethod != null ->
-            stringResource(if (terminal.authMethod == ru.adsrv.frpjump.ssh.SshAuthMethod.KEY) R.string.card_port_ssh_key else R.string.card_port_ssh_password, 22, terminal.user)
-        ssh -> stringResource(R.string.card_port, 22)
+        ssh -> buildString {
+            append(stringResource(R.string.wb_ssh_transport))
+            if (terminalState == ru.adsrv.frpjump.ssh.SshState.Open && terminal?.authMethod != null) {
+                append(" · "); append(terminal.user); append(" · ")
+                append(stringResource(if (terminal.authMethod == ru.adsrv.frpjump.ssh.SshAuthMethod.KEY) R.string.ssh_method_key else R.string.ssh_method_password))
+            }
+        }
         kind == WbSavedKind.WEB_SERVICE -> "${stringResource(R.string.kind_web)} · $port"
         else -> null
     }
@@ -151,7 +155,6 @@ internal fun WbTargetCard(kind: WbSavedKind, title: String, port: Int?, enabled:
             },
             body = {
                 if (detail != null) Text(detail, color = colors.muted, fontSize = 14.sp)
-                if (ssh) Text(stringResource(R.string.wb_websocket_transport), color = colors.muted, fontSize = 14.sp)
                 if (ssh) {
                     val status = when (terminalState) {
                         ru.adsrv.frpjump.ssh.SshState.Open -> stringResource(R.string.terminal_state_open)

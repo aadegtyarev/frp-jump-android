@@ -1,20 +1,14 @@
 package ru.adsrv.frpjump.ui.ssh
 
-import android.content.ActivityNotFoundException
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.platform.LocalContext
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import ru.adsrv.frpjump.wbcloud.WbTerminalAuth
 import ru.adsrv.frpjump.ui.AppAlertDialog
+import ru.adsrv.frpjump.ui.settings.keySummary
 import ru.adsrv.frpjump.R
 import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
@@ -49,7 +43,11 @@ class WbLoginDialog(
     val onForgetPassword: (String) -> Unit,
     val onUserChanged: (String) -> Unit = {},
     val busy: Boolean = false,
-    val keyDisclosure: Int = R.string.wb_key_disclosure,
+    val keys: List<ru.adsrv.frpjump.ssh.SshKeyChoice> = emptyList(),
+    val onKey: (String, ru.adsrv.frpjump.ssh.SshKeyChoice, Boolean) -> Unit = { _, _, _ -> },
+    val onKeyMode: () -> Unit = {},
+    val hasKeyToForget: (String) -> Boolean = { false },
+    val onForgetKey: (String) -> Unit = {},
 )
 
 /**
@@ -80,44 +78,14 @@ fun SshLoginDialog(
         else rememberSaveable { mutableStateOf(if (passwordOnly) SshAuthMethod.PASSWORD else initial.method) }
     var password by remember { mutableStateOf("") }
     LaunchedEffect(user) { wb?.onUserChanged?.invoke(user) }
+    LaunchedEffect(method) { if (method == SshAuthMethod.KEY) wb?.onKeyMode?.invoke() }
     val remembered = method == SshAuthMethod.PASSWORD && hasRememberedPassword(user)
     // Ticked unless the owner unticks it: the password is sealed on the phone, and typing it every time is what was asked not to be.
     var remember by if (transient) remember { mutableStateOf(wb == null) } else rememberSaveable { mutableStateOf(true) }
-    var keyBytes by remember { mutableStateOf<ByteArray?>(null) }
-    var passphrase by remember { mutableStateOf("") }
-    var keyProblem by remember { mutableStateOf(false) }
-    var keyGeneration by remember { mutableStateOf(0) }
-    val scope = rememberCoroutineScope()
-    val context = LocalContext.current
-    val picker = if (wb != null) rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            val generation = ++keyGeneration
-            keyBytes = null
-            keyProblem = false
-            scope.launch {
-                val bytes = withContext(Dispatchers.IO) {
-                    runCatching {
-                        context.contentResolver.openInputStream(uri)?.use { stream ->
-                            val output = java.io.ByteArrayOutputStream()
-                            val buffer = ByteArray(4096)
-                            while (output.size() <= 16 * 1024) {
-                                val count = stream.read(buffer, 0, minOf(buffer.size, 16 * 1024 + 1 - output.size()))
-                                if (count < 0) break
-                                if (count == 0) break
-                                output.write(buffer, 0, count)
-                            }
-                            output.toByteArray().also { WbTerminalAuth.PrivateKey(it) }
-                        }
-                    }.getOrNull()
-                }
-                if (generation == keyGeneration) {
-                    keyBytes = bytes
-                    keyProblem = bytes == null
-                }
-            }
-        }
-    } else null
-    val ready = user.isNotBlank() && (if (method == SshAuthMethod.KEY) wb == null || keyBytes != null else password.isNotEmpty() || remembered)
+    var rememberKey by remember { mutableStateOf(false) }
+    var selectedKey by remember { mutableStateOf<ru.adsrv.frpjump.ssh.SshKeyChoice?>(null) }
+    var pendingKey by remember { mutableStateOf<ru.adsrv.frpjump.ssh.SshKeyChoice?>(null) }
+    val ready = user.isNotBlank() && (if (method == SshAuthMethod.KEY) wb == null || selectedKey != null else password.isNotEmpty() || remembered)
     val autofill = LocalAutofillManager.current
     // Removed by its screen (the tunnel went, the session closed): the fill session ends with it.
     // After commit() this is a no-op.
@@ -127,11 +95,9 @@ fun SshLoginDialog(
     val connect = connect@{
         if (!transient && method == SshAuthMethod.PASSWORD && password.isNotEmpty()) autofill?.commit() else autofill?.cancel()
         if (wb != null) {
-            val auth = if (method == SshAuthMethod.KEY) {
-                val bytes = keyBytes ?: return@connect
-                WbTerminalAuth.PrivateKey(bytes, passphrase.ifEmpty { null })
-            } else WbTerminalAuth.Password(password)
-            wb.onConnect(user, auth, remember)
+            if (method == SshAuthMethod.KEY) {
+                pendingKey = selectedKey ?: return@connect
+            } else wb.onConnect(user, WbTerminalAuth.Password(password), remember)
         } else onConnect(user, method, password, if (ephemeral) false else remember)
     }
     val dismiss = {
@@ -165,13 +131,12 @@ fun SshLoginDialog(
                         stringResource(R.string.ssh_login_key_hint, stringResource(R.string.ssh_keys)),
                         fontSize = 13.sp, color = AppTheme.colors.muted,
                     ) else {
-                        Text(stringResource(wb.keyDisclosure), fontSize = 13.sp, color = AppTheme.colors.muted)
-                        TextButton(onClick = {
-                            try { picker?.launch(arrayOf("*/*")) } catch (_: ActivityNotFoundException) { keyProblem = true }
-                        }) { Text(stringResource(if (keyBytes == null) R.string.wb_key_choose else R.string.wb_key_chosen)) }
-                        SecretField(passphrase, { passphrase = it }, stringResource(R.string.wb_key_passphrase),
-                            contentType = null, noPersonalizedLearning = true)
-                        if (keyProblem) Text(stringResource(R.string.wb_key_invalid), color = AppTheme.colors.error)
+                        KeyChoiceRows(wb.keys, selectedKey) { selectedKey = it }
+                        if (wb.hasKeyToForget(user)) TextButton(onClick = { wb.onForgetKey(user) }) { Text(stringResource(R.string.wb_forget_key)) }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = rememberKey, onCheckedChange = { rememberKey = it })
+                            Text(stringResource(R.string.wb_remember_key))
+                        }
                     }
                 } else {
                     SecretField(
@@ -201,4 +166,15 @@ fun SshLoginDialog(
         },
         dismissButton = { TextButton(onClick = dismiss) { Text(stringResource(R.string.cancel)) } },
     )
+    pendingKey?.let { choice ->
+        AppAlertDialog(onDismissRequest = { pendingKey = null },
+            title = { Text(stringResource(R.string.wb_key_consent_title)) },
+            text = { Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(stringResource(R.string.wb_key_consent, keyTitle(choice.slot), target, user, keySummary(choice.publicLine).orEmpty()))
+                Text(stringResource(if (rememberKey) R.string.wb_key_will_remember else R.string.wb_key_once), modifier = Modifier.padding(top = 12.dp))
+            } },
+            confirmButton = { TextButton(onClick = { pendingKey = null; wb?.onKey?.invoke(user, choice, rememberKey) }) { Text(stringResource(R.string.key_transfer_continue)) } },
+            dismissButton = { TextButton(onClick = { pendingKey = null }) { Text(stringResource(R.string.cancel)) } })
+    }
+
 }

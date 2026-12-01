@@ -15,7 +15,7 @@ class SshKeyChoicesTest {
     @Test
     fun `one key is the phones`() {
         val phone = store.publicLine("c")
-        assertEquals(listOf(SshKeyChoice(SshKeySlot.PHONE, phone)), store.choices("c"))
+        assertEquals(listOf(SshKeySlot.PHONE to phone), store.choices("c").map { it.slot to it.publicLine })
     }
 
     @Test
@@ -24,11 +24,11 @@ class SshKeyChoicesTest {
         val imported = generateEd25519("imported")
         store.import(imported.privateKey, null, imported.publicLine)
         assertEquals(
-            listOf(SshKeyChoice(SshKeySlot.PHONE, phone), SshKeyChoice(SshKeySlot.IMPORTED, imported.publicLine)),
-            store.choices("c"),
+            listOf(SshKeySlot.PHONE to phone, SshKeySlot.IMPORTED to imported.publicLine),
+            store.choices("c").map { it.slot to it.publicLine },
         )
         store.removeImported()
-        assertEquals(listOf(SshKeyChoice(SshKeySlot.PHONE, phone)), store.choices("c"))
+        assertEquals(listOf(SshKeySlot.PHONE to phone), store.choices("c").map { it.slot to it.publicLine })
     }
 
     @Test
@@ -47,4 +47,17 @@ class SshKeyChoicesTest {
         assertNull(spied.identity("ssh-ed25519 AAAA nobody"))
         assertEquals(phone, store.identity(phone)?.publicLine)
     }
+    @Test fun `vault choice rejects same-public reimport and wrong slot`() {
+        val pair = generateEd25519("synthetic")
+        store.import(pair.privateKey, "first", pair.publicLine)
+        val chosen = store.choices("c").single { it.slot == SshKeySlot.IMPORTED }
+        assertNotNull(store.identity(chosen))
+        assertNull(store.identity(chosen.copy(slot = SshKeySlot.PHONE)))
+        store.import(pair.privateKey, "second", pair.publicLine)
+        assertNull(store.identity(chosen))
+        assertNotNull(store.identity(store.choices("c").single { it.slot == SshKeySlot.IMPORTED }))
+        store.removeImported()
+        assertNull(store.identity(chosen))
+    }
+
 }

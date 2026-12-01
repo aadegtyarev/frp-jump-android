@@ -191,7 +191,7 @@ for the exact profile, organization and controller. The handoff stays in memory;
 the browser allows only the validated WB metrics origin, and observed loss of
 profile or organization access closes the view. Grafana uses no local port.
 
-WB SSH cards show the configured SSH port, the WebSocket transport, and the
+WB SSH cards show the WebSocket transport and the
 state of the exact local terminal connection. An admitted terminal can show its
 username and authentication method. This state describes the terminal session.
 
@@ -210,10 +210,7 @@ serial, and SSH user. A new Terminal or Files connection tries this password
 once and offers the shared sign-in dialog if it is unavailable or rejected.
 The automatic attempt is cancellable. Terminal + and Reconnect use the originating tab's user and do not switch a key-authenticated tab to a password; Change login always asks. An explicitly used legacy password is promoted only after admission if that same saved value is still current and no exact password has replaced it. Password records keyed by serial without
 a controller ID require confirmation in sign-in. Either password can be forgotten
-there. For key sign-in, the dialog explains
-that it sends the selected private key file and its optional passphrase to the
-validated WB Cloud SSH gateway. The file and passphrase are kept only for the
-attempt. The app's FRP SSH key stays in its FRP connection path. WB tabs support
+there. Key sign-in offers the existing phone and imported vault keys. Before an explicit binding, the owner sees the key, controller and WB Cloud WebSSH recipient, the transfer of the private key and optional passphrase, repeated Files requests and future remembered sign-ins, and completes a fresh device identity check. Only the exact public identity and vault slot are remembered after admission; a removed or replaced key cannot be silently substituted. Files resolves that identity again for each authenticated request. WB tabs support
 local text copy and paste. FRP tmux recovery and assistant command targets
 remain capabilities of FRP sessions.
 
@@ -783,8 +780,7 @@ period, each with its own icon; a long explanation shortened on a row lives in t
   profile or an unusable current profile.
 - SSH keys (Settings → Security → SSH keys): the phone's own ed25519 key and an optional imported one, each with its fingerprint and
   its public line (Copy and Share hand over the public line only). The phone key's private half stays in the app, sealed with the
-  Keystore ([Stored on the phone](#stored-on-the-phone)). It leaves by one path only: «Выгрузить ключ…» / "Export key…", a strict,
-  explicit action. No clipboard, share sheet, other app, log line or assistant tool ever gets it.
+  Keystore ([Stored on the phone](#stored-on-the-phone)). It leaves through «Выгрузить ключ…» / "Export key…" or an explicitly approved WB Cloud WebSSH key binding, each with a fresh device identity check. No clipboard, share sheet, other app, log line or assistant tool ever gets it.
   - Export: an explanation first (what the file is; whoever has it and its passphrase can log in wherever the key is installed). Then
     a fresh identity check, at once and even if the app was just unlocked: the system's biometrics or screen lock (BiometricPrompt:
     a biometric, strong where the device supports it (Android 10 uses the platform's weak class), or the device credential);

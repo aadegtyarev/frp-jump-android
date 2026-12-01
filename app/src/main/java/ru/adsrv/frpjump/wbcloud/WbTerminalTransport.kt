@@ -28,6 +28,8 @@ import java.util.concurrent.TimeUnit
 sealed class WbTerminalAuth {
     class Password(internal val value: String) : WbTerminalAuth()
 
+    class VaultKey(internal val choice: ru.adsrv.frpjump.ssh.SshKeyChoice, internal val remembered: () -> Unit = {}, internal val resolve: () -> PrivateKey?) : WbTerminalAuth()
+
     class PrivateKey(bytes: ByteArray, internal val passphrase: String? = null) : WbTerminalAuth() {
         private val key = bytes.also {
             require(it.isNotEmpty() && it.size <= 16 * 1024) { "Invalid WB private key" }
@@ -87,7 +89,7 @@ class WbTerminalTransport internal constructor(private val baseClient: OkHttpCli
                 val root = gateway.root
                 val http = gateway.http
                 val originHeader = gateway.originHeader
-                val form = wbSshForm(username, auth).build()
+                val form = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { wbSshForm(username, auth).build() }
                 val ids = wbGatewayRequest(http, Request.Builder().url(root).header("Origin", originHeader).post(form).build()) { response ->
                     if (!response.isSuccessful) throw WbTerminalSignInFailure()
                     try {

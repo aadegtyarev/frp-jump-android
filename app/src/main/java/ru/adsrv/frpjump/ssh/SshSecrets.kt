@@ -14,6 +14,7 @@ class SshIdentity(val privateKey: String, val passphrase: String?, val publicLin
 }
 
 /** Which of the app's two keys: the one made on the phone, or the one the owner imported. */
+@Serializable
 enum class SshKeySlot { PHONE, IMPORTED }
 
 /**
@@ -21,13 +22,15 @@ enum class SshKeySlot { PHONE, IMPORTED }
  * the line, not the slot, says which key it is, so a key replaced in
  * Settings meanwhile is no longer this one.
  */
-data class SshKeyChoice(val slot: SshKeySlot, val publicLine: String)
+@Serializable
+data class SshKeyChoice(val slot: SshKeySlot, val publicLine: String, val revision: String? = null)
 
 @Serializable
 private data class StoredKey(
     @SerialName("private_sealed") val privateSealed: String,
     @SerialName("passphrase_sealed") val passphraseSealed: String? = null,
     @SerialName("public_line") val publicLine: String,
+    val revision: String? = null,
 )
 
 @Serializable
@@ -46,7 +49,7 @@ class SshKeyStore(private val storage: TextStorage, private val box: SecretBox) 
     fun publicLine(comment: String): String {
         keys.generated?.let { return it.publicLine }
         val pair = generateEd25519(comment)
-        save(keys.copy(generated = StoredKey(privateSealed = box.seal(pair.privateKey), publicLine = pair.publicLine)))
+        save(keys.copy(generated = StoredKey(privateSealed = box.seal(pair.privateKey), publicLine = pair.publicLine, revision = java.util.UUID.randomUUID().toString())))
         return pair.publicLine
     }
 
@@ -56,7 +59,7 @@ class SshKeyStore(private val storage: TextStorage, private val box: SecretBox) 
     /** The keys the owner may pick, the phone's first (the default), then the imported one when there is one. */
     @Synchronized
     fun choices(comment: String): List<SshKeyChoice> =
-        listOfNotNull(SshKeyChoice(SshKeySlot.PHONE, publicLine(comment)), keys.imported?.let { SshKeyChoice(SshKeySlot.IMPORTED, it.publicLine) })
+        listOfNotNull(SshKeyChoice(SshKeySlot.PHONE, publicLine(comment), keys.generated?.revision), keys.imported?.let { SshKeyChoice(SshKeySlot.IMPORTED, it.publicLine, it.revision) })
 
     /** Keys to offer, the imported one first; a key that cannot be unsealed is skipped. */
     @Synchronized
@@ -71,6 +74,19 @@ class SshKeyStore(private val storage: TextStorage, private val box: SecretBox) 
     fun identity(publicLine: String): SshIdentity? =
         listOfNotNull(keys.imported?.let { it to SshKeySlot.IMPORTED }, keys.generated?.let { it to SshKeySlot.PHONE })
             .firstOrNull { (stored, _) -> stored.publicLine == publicLine }?.let { (stored, slot) -> unseal(stored, slot) }
+
+    @Synchronized
+    fun matches(choice: SshKeyChoice): Boolean {
+        val stored = when (choice.slot) { SshKeySlot.PHONE -> keys.generated; SshKeySlot.IMPORTED -> keys.imported }
+        return stored?.publicLine == choice.publicLine && stored?.revision == choice.revision
+    }
+
+    /** Resolves the selected slot and public identity without falling back to another slot. */
+    @Synchronized
+    fun identity(choice: SshKeyChoice): SshIdentity? {
+        val stored = when (choice.slot) { SshKeySlot.PHONE -> keys.generated; SshKeySlot.IMPORTED -> keys.imported }
+        return stored?.takeIf { it.publicLine == choice.publicLine && it.revision == choice.revision }?.let { unseal(it, choice.slot) }
+    }
 
     private fun unseal(stored: StoredKey, slot: SshKeySlot): SshIdentity? = try {
         SshIdentity(box.open(stored.privateSealed), stored.passphraseSealed?.let(box::open), stored.publicLine, slot)
@@ -92,13 +108,13 @@ class SshKeyStore(private val storage: TextStorage, private val box: SecretBox) 
      */
     @Synchronized
     fun replacePhoneKey(pair: SshKeyPair) {
-        save(keys.copy(generated = StoredKey(privateSealed = box.seal(pair.privateKey), publicLine = pair.publicLine)))
+        save(keys.copy(generated = StoredKey(privateSealed = box.seal(pair.privateKey), publicLine = pair.publicLine, revision = java.util.UUID.randomUUID().toString())))
     }
 
     /** Stores an imported private key; [publicLine] comes from loading it (see [SshClients.publicLineOf]). */
     @Synchronized
     fun import(privateKey: String, passphrase: String?, publicLine: String) {
-        val stored = StoredKey(box.seal(privateKey), passphrase?.takeIf { it.isNotEmpty() }?.let(box::seal), publicLine)
+        val stored = StoredKey(box.seal(privateKey), passphrase?.takeIf { it.isNotEmpty() }?.let(box::seal), publicLine, java.util.UUID.randomUUID().toString())
         save(keys.copy(imported = stored))
     }
 
